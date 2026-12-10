@@ -92,5 +92,6 @@ LLMs: Groq (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`) and
 
 ## AI assistants used
 - **Claude Code (Anthropic)**: planning, implementation, test harnesses, code review.
-- **OpenAI Codex**: rule-compiler hardening and its unit tests (branch `codex/p2-rule-compiler`).
+- **OpenAI ChatGPT / Codex**: rule-compiler hardening, unit tests, reviewing the spec.
+- **Google Gemini**: reviewing the spec and test ideas.
 - **Groq and Google Gemini LLMs**: at runtime, only to compile English rules into condition trees.
