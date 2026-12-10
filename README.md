@@ -1,7 +1,7 @@
 # Night Watch: a real-time fraud rule engine for a bank's risk desk
 
 **Live API:** https://night-watch-2r3v.onrender.com · `GET /health` → 200
-**Team:** <team name>: <member 1>, <member 2>, <member 3>, <member 4>
+**Team:** du_deadpoets: Labib Morol, Nabil Hasan Jami, Jannatul Adon, Badhan Shaha
 
 ## What it does
 The risk desk writes fraud rules in plain English. Night Watch turns each rule into an exact,
@@ -68,6 +68,7 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
 ## Testing
 | Command | What it checks | Result |
 |---|---|---|
+| `pytest tests/test_facts.py tests/test_edge_scenarios.py tests/test_compiler.py tests/test_evaluator.py` | Unit tests: every one of the 93 keywords (window edges `[t−W, t]`, include/exclude current event, key isolation, Dhaka midnight, `""` vs `null`), every operator and combining rule, compiler checks, and ASGI edge scenarios. No LLM quota used | 88/88 (+38 subtests) |
 | `tests/test_scenarios.py` | 43 end-to-end checks in-process (fake compiler): verdict FRAUD/LEGIT, hold capacity per Dhaka hour, freeze, insufficient funds, INTERNAL, severity/stop/priority, facts shape, 422 + duplicate, features, 12 shuffled parallel nights vs in-order reference | 43/43 |
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 sent exactly like the grader (concurrent waves, out of order) | 7/7 local and live |
 | `tests/harness/golden.py` | Real LLM compiler vs 24 hand-written golden condition trees (empty lists, string-vs-number, negative and huge numbers, `not` over groups, undefined windows, Bangla) | 24/24 |
@@ -80,6 +81,7 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 # .env: GROQ_API_KEY=...  (optional: GROQ_API_KEY_2, GEMINI_API_KEY, GEMINI_API_KEY_2)
 .venv/Scripts/python -m uvicorn app.main:app --port 8000
 .venv/Scripts/python tests/test_scenarios.py
+.venv/Scripts/pip install pytest && .venv/Scripts/python -m pytest -q tests
 .venv/Scripts/python tests/harness/replay.py http://127.0.0.1:8000 tests/nights/night0.json
 ```
 
@@ -90,4 +92,5 @@ LLMs: Groq (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`) and
 
 ## AI assistants used
 - **Claude Code (Anthropic)**: planning, implementation, test harnesses, code review.
+- **OpenAI Codex**: rule-compiler hardening and its unit tests (branch `codex/p2-rule-compiler`).
 - **Groq and Google Gemini LLMs**: at runtime, only to compile English rules into condition trees.
