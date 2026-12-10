@@ -93,9 +93,11 @@ def _valid_cond(c, depth=0) -> bool:
         return isinstance(children, list) and all(_valid_cond(x, depth + 1) for x in children)
     if keys == {"not"}:
         return _valid_cond(c["not"], depth + 1)
+    if "value" not in c and c.get("op") == "is_missing":
+        keys = keys | {"value"}            # models often omit value on is_missing: fine
     if keys != {"fact", "op", "value"} or not isinstance(c["fact"], str) or not c["fact"]:
         return False
-    op, v = c["op"], c["value"]
+    op, v = c["op"], c.get("value")
     if not isinstance(op, str) or op not in OPS:
         return False
     if op == "contains_any":
@@ -140,7 +142,9 @@ def check_rule(text: str, when: dict) -> list[str]:
         return ["condition structure is invalid"]
     text_wo_quotes = _QUOTED.sub(" ", text)
     nodes = list(_walk(when))
-    if sum("not" in node for node in nodes) != len(_EXPLICIT_NOT.findall(text_wo_quotes)):
+    # only flag a MISSING not (the model simplified it away); an extra not from other wording
+    # would cost retries and leave the rule uncached
+    if sum("not" in node for node in nodes) < len(_EXPLICIT_NOT.findall(text_wo_quotes)):
         probs.append('keep one outer "not" node for each "it is not the case that" and preserve its scope')
     leaves = [node for node in nodes if "fact" in node]
     for lf in leaves:
