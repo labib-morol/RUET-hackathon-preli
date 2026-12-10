@@ -69,7 +69,22 @@
 ## Team
 P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: verify `facts.py` vs PDF independently, more scenario nights · P4 docs: golden rules (40+), README, video, form.
 
+## Self-score audit (20:15, full re-read of PS + RL)
+| Dimension | Marks | Status |
+|---|---|---|
+| Facts & features | 18 | P3 audit 0 mismatches + 93-keyword unit tests; unlisted-field trap fixed (f.cust_amt_60m over LOGIN) |
+| Rule engine | 14 | golden 24/24; risk = LLM variance + A1 (multi-match combine) guess |
+| Concurrency | 12 | rush 20 concurrent live OK; parallel nights OK |
+| Out-of-order | 12 | gap timeout from oldest parked; STALE late copies; compile-during-drain OK |
+| Taka | 12 | follows from exact decisions |
+| Ledger | 10 | holds/capture/release/INTERNAL/frozen-credit tested |
+| Idempotency | 9 | dup during compile awaits same future (event stays in waiting until stored) |
+| Validation | 7 | 45-probe battery; tightened: ts must be +06:00; unlisted fields dropped |
+| Isolation | 6 | per-session state |
+Open judgment calls: A1 (most severe wins; reasons from all matched, dedup, NONE dropped) — unverifiable.
+
 ## Log
+- 20:20 unlisted fields dropped after validation (PS 7.2) + regression test (fails without fix); ts must be +06:00; validation probe battery all as expected.
 - 18:10 kit restructured, skeleton pushed (user pushed).
 - 18:25 sequencer/pipeline/facts/evaluator/validation done; Night 0 7/7; edge 23/23.
 - 18:45 Groq compiler; rate-limit discovered; model pool.
