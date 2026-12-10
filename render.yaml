@@ -1,0 +1,9 @@
+# Render blueprint. Use a PAID always-on instance type: the free tier sleeps
+# when idle, and the first grader request then waits for a cold start.
+services:
+  - type: web
+    name: ruet-hackathon-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: false   # after 10 PM nothing may change: no accidental redeploys
