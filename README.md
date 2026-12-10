@@ -17,7 +17,7 @@ taka is computed by deterministic code.
 | Method | Path | Purpose | Success | Errors |
 |--------|------|---------|---------|--------|
 | GET | `/health` | liveness | 200 | none |
-| POST | `/decide` | one event of a night | 200 decision / ACK | 400 `MALFORMED_JSON` `MISSING_FIELD` `INVALID_FIELD` `UNKNOWN_TYPE` `UNKNOWN_SESSION` `UNKNOWN_ACCOUNT` · 409 `PAYLOAD_MISMATCH` `STALE_SEQ` · 422 `COMPILATION_FAILED` (only on `SESSION_START` / `RULES_UPDATE`) |
+| POST | `/decide` | one event of a night | 200 decision / ACK | 400 `MALFORMED_JSON` `MISSING_FIELD` `INVALID_FIELD` `UNKNOWN_TYPE` `UNKNOWN_SESSION` `UNKNOWN_ACCOUNT` · 409 `PAYLOAD_MISMATCH` `STALE_SEQ` · 422 `COMPILATION_FAILED` (only on fatal compiler crash; rate-limited rules use best-effort + background repair) |
 
 ## How a request flows
 ```

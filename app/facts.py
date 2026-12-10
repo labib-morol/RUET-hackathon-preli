@@ -18,9 +18,12 @@ row by row. Generic semantics (RL §1.6):
 from __future__ import annotations
 
 from datetime import date, timedelta
+import logging
 from typing import Any, Callable
 
 from .util import MONEY_OUT, dhaka, is_int, json_kind
+
+log = logging.getLogger("facts")
 
 
 class _Missing:
@@ -145,6 +148,7 @@ def get_fact(name: str, ev: dict, s) -> Any:
         if name in FEATURES:
             return _feature(FEATURES[name], ev, s)
     except Exception:  # a bad fact must never crash the night
+        log.exception("fact %s failed on %s", name, ev.get("type"))
         return MISSING
     return MISSING     # RL §1.6 item 5: undefined -> missing
 

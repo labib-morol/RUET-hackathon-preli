@@ -250,10 +250,24 @@ TYPE_FIELDS = {
 }
 
 
+NESTED_FIELDS = {
+    "customer": {"id", "segment", "age_band", "account_age_days", "last_active_days",
+                 "avg_monthly_out", "home_geo"},
+    "counterparty": {"account_id", "bank", "name", "first_seen"},
+    "beneficiary": {"account_id", "bank", "name"},
+    "merchant": {"id", "category", "country"},
+}
+
+
 def _drop_unlisted(ev: dict) -> None:
     keep = ENVELOPE | TYPE_FIELDS[ev["type"]]
-    for k in [k for k in ev if k not in keep and not k.startswith("_")]:
+    for k in [k for k in ev if k not in keep]:
         del ev[k]
+    for block, allowed in NESTED_FIELDS.items():
+        sub = ev.get(block)
+        if isinstance(sub, dict):
+            for k in [k for k in sub if k not in allowed]:
+                del sub[k]
 
 
 def validate(raw: bytes, sessions: dict):

@@ -134,3 +134,74 @@ class CompilerHardeningTests(unittest.TestCase):
         text = "Hold it for the analysts as an account takeover when the customer failed to log in 3 times over 50 minutes. Keep checking the rest."
         when = {"fact": "undefined.failed_logins_50m", "op": "gte", "value": 3}
         self.assertEqual(compiler.check_rule(text, when), [])
+
+    def test_night0_rules_pass_semantic_checks(self):
+        night0 = json.loads(Path(__file__).with_name("nights").joinpath("night0.json").read_text(encoding="utf-8"))
+        r1_text = night0["deliveries"][0]["event"]["config"]["rules"]["rules"][0]["text"]
+        r2_rules = night0["deliveries"][4]["event"]["rules"]["rules"]
+        r_ato_02_when = {
+            "all": [
+                {"fact": "f.mins_since_sim_swap", "op": "lte", "value": 60},
+                {"fact": "counterparty.is_new", "op": "eq", "value": True},
+                {"any": [
+                    {"fact": "event.amount", "op": "gte", "value": 50000},
+                    {"fact": "f.out_count_10m", "op": "gte", "value": 1},
+                ]},
+            ]
+        }
+        r_ato_03_when = {
+            "all": [
+                {"fact": "f.failed_logins_45m", "op": "gte", "value": 2},
+                {"fact": "f.mins_since_sim_swap", "op": "lte", "value": 60},
+            ]
+        }
+        self.assertEqual(compiler.check_rule(r1_text, r_ato_02_when), [])
+        self.assertEqual(compiler.check_rule(r2_rules[0]["text"], r_ato_02_when), [])
+        self.assertEqual(compiler.check_rule(r2_rules[1]["text"], r_ato_03_when), [])
+
+    def test_rejects_reversed_boundary_operators(self):
+        cases = [
+            ("If the amount is more than 5000 Taka, decline as mule activity.",
+             {"fact": "event.amount", "op": "lte", "value": 5000}),
+            ("If the amount is more than 5000 Taka, decline as mule activity.",
+             {"fact": "event.amount", "op": "gte", "value": 5000}),
+            ("If the amount is 5000 Taka or more, decline as mule activity.",
+             {"fact": "event.amount", "op": "gt", "value": 5000}),
+            ("If the SIM was swapped 60 minutes ago or less, hold as account takeover.",
+             {"fact": "f.mins_since_sim_swap", "op": "lt", "value": 60}),
+            ("If the count is no more than 100, hold as card testing.",
+             {"fact": "f.small_card_10m", "op": "lt", "value": 100}),
+            ("If the balance is less than 5 Taka, hold with no fraud reason.",
+             {"fact": "account.balance", "op": "lte", "value": 5}),
+        ]
+        for text, when in cases:
+            with self.subTest(text=text, op=when["op"]):
+                probs = compiler.check_rule(text, when)
+                self.assertTrue(any("boundary operator mismatch" in p for p in probs), probs)
+
+    def test_rejects_missing_explicit_operator_phrases(self):
+        cases = [
+            ('If the memo contains any of these, ignoring case: "bonus", hold as social engineering scam.',
+             {"fact": "event.memo", "op": "eq", "value": "bonus"}),
+            ('If the rail is one of these: "RTGS", hold as mule activity.',
+             {"fact": "event.rail", "op": "eq", "value": "RTGS"}),
+            ('If the merchant country is none of these: "BD", hold as mule activity.',
+             {"fact": "event.merchant.country", "op": "neq", "value": "BD"}),
+            ('If the customer segment is something other than "STUDENT", approve with no fraud reason.',
+             {"fact": "event.customer.segment", "op": "eq", "value": "STUDENT"}),
+        ]
+        for text, when in cases:
+            with self.subTest(text=text):
+                probs = compiler.check_rule(text, when)
+                self.assertTrue(probs)
+
+    def test_rejects_unquoted_hallucinated_open_text_value(self):
+        text = "If the amount is more than 5000 Taka, hold as mule activity."
+        when = {
+            "all": [
+                {"fact": "event.amount", "op": "gt", "value": 5000},
+                {"fact": "event.memo", "op": "contains_any", "value": ["secret"]},
+            ]
+        }
+        probs = compiler.check_rule(text, when)
+        self.assertTrue(any("not quoted in the rule text" in p for p in probs), probs)

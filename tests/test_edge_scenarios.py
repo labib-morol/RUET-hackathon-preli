@@ -467,3 +467,96 @@ def test_validation_edge_cases():
         assert (s2, b2) == (400, {"error": "INVALID_FIELD"})
 
     asyncio.run(_run(run))
+
+
+def test_recursive_unlisted_fields_stripped_for_duplicates():
+    async def run(c):
+        n = _Night(c, {"A-1": 10_000}, _ruleset())
+        await n.start()
+        base_ev = {
+            "session_id": n.sid,
+            "seq": n.seq + 1,
+            "type": "TRANSFER",
+            "ts": n._ts(1),
+            "received_at": n._ts(1),
+            "customer": {**_cust("C-1"), "extra_nested": "noise-1"},
+            "account_id": "A-1",
+            "amount": 500,
+            "rail": "NPSB",
+            "device_id": "D-1",
+            "geo": "Dhaka",
+            "counterparty": {"account_id": "X-1", "bank": "B", "name": "N", "first_seen": None, "extra_cp": 42},
+            "_debug": "top-underscore-noise",
+        }
+        n.seq += 1
+        s1, b1 = await n.post(base_ev)
+        assert (s1, b1["decision"]) == (200, "APPROVE")
+
+        dup_ev = json.loads(json.dumps(base_ev))
+        dup_ev["received_at"] = n._ts(4)
+        dup_ev["customer"]["extra_nested"] = "different-noise"
+        dup_ev["counterparty"]["extra_cp"] = 999
+        dup_ev["_debug"] = "changed-underscore-noise"
+        s2, b2 = await n.post(dup_ev)
+        assert (s2, b2) == (s1, b1)
+
+        mismatch_ev = json.loads(json.dumps(base_ev))
+        mismatch_ev["amount"] = 501
+        s3, b3 = await n.post(mismatch_ev)
+        assert (s3, b3) == (409, {"error": "PAYLOAD_MISMATCH"})
+
+    asyncio.run(_run(run))
+
+
+def test_thirty_concurrent_transfers_and_five_level_nesting_and_fallback():
+    from app import pipeline
+    from app.session import SESSIONS
+
+    async def run(c):
+        # 5-level nested condition: all -> any -> not -> all -> not -> undefined leaf
+        cond = {
+            "all": [
+                {"any": [
+                    {"not": {"all": [
+                        {"fact": "event.amount", "op": "gt", "value": 0},
+                        {"not": {"fact": "undefined.risk_score", "op": "gt", "value": 80}},
+                    ]}},
+                ]},
+            ]
+        }
+        rs = _ruleset(_rule("R-5LVL", cond, "HOLD", "ACCOUNT_TAKEOVER"))
+        n = _Night(c, {"A-1": 25_000}, rs, capacity=5)
+        await n.start()
+
+        # R-5LVL evaluates false because undefined.risk_score > 80 is false -> not(...) is true
+        # -> inner all is true -> outer not(...) is false -> APPROVE for all affordable transfers.
+        evs = []
+        for i in range(30):
+            evs.append({
+                "session_id": n.sid,
+                "seq": 2 + i,
+                "type": "TRANSFER",
+                "ts": n._ts(1 + i * 0.1),
+                "received_at": n._ts(1 + i * 0.1),
+                "customer": _cust("C-1"),
+                "account_id": "A-1",
+                "amount": 1000,
+                "rail": "NPSB",
+                "device_id": "D-1",
+                "geo": "Dhaka",
+                "counterparty": {"account_id": "X-1", "bank": "B", "name": "N", "first_seen": None},
+            })
+        resps = await asyncio.gather(*(n.post(ev) for ev in reversed(evs)))
+        by_seq = {ev["seq"]: resp for ev, resp in zip(reversed(evs), resps)}
+        approved = [seq for seq in range(2, 27) if by_seq[seq][1]["decision"] == "APPROVE"]
+        declined = [seq for seq in range(27, 32) if by_seq[seq][1]["reason_codes"] == ["INSUFFICIENT_FUNDS"]]
+        assert len(approved) == 25
+        assert len(declined) == 5
+        assert [by_seq[seq][1]["balance_after"] for seq in range(2, 27)] == [25_000 - 1000 * i for i in range(1, 26)]
+        assert [by_seq[seq][1]["balance_after"] for seq in range(27, 32)] == [0] * 5
+
+        sess = SESSIONS[n.sid].session
+        st, fb = pipeline.fallback_response(sess, evs[0])
+        assert (st, fb["decision"], fb["balance_after"]) == (200, "DECLINE", 0)
+
+    asyncio.run(_run(run))

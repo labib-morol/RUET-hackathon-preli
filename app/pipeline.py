@@ -189,10 +189,14 @@ def fallback_response(s: Session, ev: dict) -> tuple[int, dict]:
     t = ev.get("type")
     if t in MONEY_IN or t in MONEY_OUT:
         acct = s.accounts.get(ev.get("account_id"))
-        d = s.compiled.get("default", {"decision": "APPROVE", "reason": "NONE"})
-        return 200, {"decision": "APPROVE" if t in MONEY_IN else d["decision"],
-                     "reason_codes": ["NONE"] if t in MONEY_IN else [d["reason"]],
+        if t in MONEY_IN:
+            return 200, {"decision": "APPROVE", "reason_codes": ["NONE"],
+                         "matched_rules": [], "actions": [],
+                         "balance_after": acct.available if acct else None,
+                         "explanation": "fallback after an internal error"}
+        # Never return APPROVE/HOLD on MONEY_OUT if the ledger was not mutated.
+        return 200, {"decision": "DECLINE", "reason_codes": ["NONE"],
                      "matched_rules": [], "actions": [],
                      "balance_after": acct.available if acct else None,
-                     "explanation": "fallback after an internal error"}
+                     "explanation": "fallback decline after an internal error"}
     return 200, dict(PLAIN_ACK)

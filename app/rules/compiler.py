@@ -145,6 +145,21 @@ _WINDOW_MINUTES = re.compile(
     r"\b(\d+)\s+minutes?\s+before\b|\b(?:last|prior|previous|preceding)\s+(\d+)\s+minutes?\b",
     re.IGNORECASE,
 )
+_OPEN_TEXT_FACTS = {
+    "event.memo", "f.last_memo", "f.last_out_memo",
+    "event.merchant.category", "event.biller_category",
+    "event.method", "f.last_reset_method",
+    "event.counterparty.name", "event.counterparty.bank",
+    "event.beneficiary.name", "event.beneficiary.bank", "event.source",
+}
+_BOUNDARY_PATTERNS = [
+    (re.compile(r"\b(?:at\s+least)\s+(-?\d+)\b", re.I), "gte"),
+    (re.compile(r"\b(-?\d+)(?:\s+(?:taka|minutes?|days?|hours?|percent|times?))?(?:\s+ago)?\s+or\s+more\b", re.I), "gte"),
+    (re.compile(r"\bno\s+more\s+than\s+(-?\d+)\b", re.I), "lte"),
+    (re.compile(r"\b(-?\d+)(?:\s+(?:taka|minutes?|days?|hours?|percent|times?))?(?:\s+ago)?\s+or\s+less\b", re.I), "lte"),
+    (re.compile(r"(?<!\bno\s)\bmore\s+than\s+(-?\d+)\b", re.I), "gt"),
+    (re.compile(r"\bless\s+than\s+(-?\d+)\b", re.I), "lt"),
+]
 
 
 def check_rule(text: str, when: dict) -> list[str]:
@@ -168,6 +183,12 @@ def check_rule(text: str, when: dict) -> list[str]:
     for q in quoted:
         if q not in str_vals:
             probs.append(f'quoted text "{q}" from the rule is not a value in the condition')
+    quoted_set = set(quoted)
+    for lf in leaves:
+        if lf["fact"] in _OPEN_TEXT_FACTS:
+            for s in _scalars(lf.get("value")):
+                if isinstance(s, str) and s not in quoted_set:
+                    probs.append(f"open-text value {s!r} on {lf['fact']} is not quoted in the rule text")
     text_nums = {int(n) for n in _NUM.findall(text_wo_quotes)}
     val_nums = {x for lf in leaves for x in _scalars(lf.get("value"))
                 if isinstance(x, (int, float)) and not isinstance(x, bool)}
@@ -183,6 +204,29 @@ def check_rule(text: str, when: dict) -> list[str]:
         if n not in val_nums and n not in window_nums and n not in (10000, 100) \
                 and not any(str(n) in s for s in str_vals):
             probs.append(f"number {n} from the text is not used")
+    btext = re.sub(r"\baged\s+\d+\s+or\s+more\b", " ", text_wo_quotes, flags=re.I)
+    expected_ops: dict[int, set[str]] = {}
+    for pat, op_name in _BOUNDARY_PATTERNS:
+        for m in pat.finditer(btext):
+            expected_ops.setdefault(int(m.group(1)), set()).add(op_name)
+    for lf in leaves:
+        if lf["op"] in ("gt", "gte", "lt", "lte") and is_int(lf.get("value")):
+            val = lf["value"]
+            if val in expected_ops and lf["op"] not in expected_ops[val]:
+                probs.append(
+                    f"boundary operator mismatch for {val}: expected one of "
+                    f"{sorted(expected_ops[val])}, got {lf['op']!r}"
+                )
+    ops_used = {lf["op"] for lf in leaves}
+    if re.search(r"\bcontains\s+any\s+of\b", text_wo_quotes, re.I) and "contains_any" not in ops_used:
+        probs.append('text says "contains any of" so op must be "contains_any"')
+    if re.search(r"\bis\s+one\s+of\b", text_wo_quotes, re.I) and "in" not in ops_used:
+        probs.append('text says "is one of" so op must be "in"')
+    if re.search(r"\bis\s+none\s+of\b", text_wo_quotes, re.I) and "not_in" not in ops_used:
+        probs.append('text says "is none of" so op must be "not_in"')
+    if re.search(r"\b(?:is\s+not\s+equal\s+to|is\s+something\s+other\s+than)\b", text_wo_quotes, re.I) \
+            and "neq" not in ops_used:
+        probs.append('text says "is not equal to / something other than" so op must be "neq"')
     return probs
 
 
