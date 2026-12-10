@@ -31,35 +31,11 @@ import time
 import httpx
 
 from ..facts import KNOWN
+from . import providers
 from .prompt import SYSTEM
 
 log = logging.getLogger("compiler")
 
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-MODELS = [m for m in os.getenv(
-    "GROQ_MODELS", "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b").split(",") if m]
-# Free-tier Groq = 8000 tokens/min PER MODEL. Track each model's limit from its response
-# headers and skip a model while it is cooling down, instead of eating a 429.
-_cooldown_until: dict[str, float] = {}
-_remaining_tokens: dict[str, int] = {}
-
-
-def _parse_reset(v: str | None) -> float:
-    """Groq reset header like '54.1s', '1m26.4s', '120ms' -> seconds."""
-    if not v:
-        return 5.0
-    m = re.fullmatch(r"(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?", v.strip())
-    if not m:
-        return 5.0
-    mins, secs, ms = m.groups()
-    return int(mins or 0) * 60 + float(secs or 0) + float(ms or 0) / 1000
-
-
-def _models_by_availability(need: int) -> list[str]:
-    now = time.monotonic()
-    ready = [m for m in MODELS if _cooldown_until.get(m, 0) <= now]
-    # prefer configured order, but push models known to be short of tokens to the back
-    return sorted(ready, key=lambda m: (_remaining_tokens.get(m, 10**9) < need, MODELS.index(m)))
 COMPILE_BUDGET_S = float(os.getenv("COMPILE_BUDGET_S", "6.5"))
 DECISIONS = {"APPROVE", "HOLD", "DECLINE"}
 REASONS = {"ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM", "CARD_TESTING",
@@ -72,19 +48,6 @@ _client: httpx.AsyncClient | None = None
 
 class CompileError(Exception):
     pass
-
-
-def _key() -> str | None:
-    k = os.getenv("GROQ_API_KEY")
-    if k:
-        return k
-    try:  # local dev convenience: read .env (never committed)
-        for line in open(os.path.join(os.path.dirname(__file__), "..", "..", ".env"), encoding="utf-8"):
-            if line.strip().startswith("GROQ_API_KEY="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return None
 
 
 # ----------------------------------------------------------------------------- outcome
@@ -189,31 +152,25 @@ def check_rule(text: str, when: dict) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- LLM
-async def _llm(model: str, rules: list[dict], feedback: str | None, timeout: float) -> dict:
+async def _llm(t: providers.Target, rules: list[dict], feedback: str | None, timeout: float) -> dict:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=httpx.Timeout(timeout))
+        _client = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
     user = {"rules": [{"id": r["id"], "text": r["text"]} for r in rules]}
     msgs = [{"role": "system", "content": SYSTEM},
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     if feedback:
         msgs.append({"role": "user", "content": feedback})
-    body = {"model": model, "messages": msgs, "temperature": 0,
+    body = {"model": t.model, "messages": msgs, "temperature": 0,
             "response_format": {"type": "json_object"}}
-    if "gpt-oss" in model:
-        body["reasoning_effort"] = os.getenv("REASONING_EFFORT", "medium")
-    r = await _client.post(GROQ_URL, json=body, timeout=timeout,
-                           headers={"Authorization": f"Bearer {_key()}"})
-    try:
-        _remaining_tokens[model] = int(r.headers.get("x-ratelimit-remaining-tokens", "100000"))
-    except ValueError:
-        pass
-    if r.status_code == 429:
-        wait = _parse_reset(r.headers.get("retry-after") and r.headers["retry-after"] + "s"
-                            or r.headers.get("x-ratelimit-reset-tokens"))
-        _cooldown_until[model] = time.monotonic() + min(wait, 60)
+    if "gpt-oss" in t.model:
+        body["reasoning_effort"] = os.getenv("REASONING_EFFORT", "low")
+    r = await _client.post(t.url, json=body, timeout=timeout,
+                           headers={"Authorization": f"Bearer {t.key}"})
+    providers.record(t, r.status_code, r.headers)
     r.raise_for_status()
     content = r.json()["choices"][0]["message"]["content"]
+    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
     data = json.loads(content)
     return {x["id"]: x for x in data.get("rules", []) if isinstance(x, dict) and "id" in x}
 
@@ -241,23 +198,20 @@ async def _compile_texts(rules: list[dict], deadline: float) -> dict[str, dict]:
     results: dict[str, tuple[dict, list[str]]] = {}
     pending = list(rules)
     feedback = None
-    tried: list[str] = []
-    for _ in range(len(MODELS) + 1):
+    tried: set[str] = set()
+    for _ in range(4):
         left = deadline - time.monotonic()
         if not pending or left < 0.8:
             break
-        order = [m for m in _models_by_availability(3500 + 300 * len(pending)) if tried.count(m) < 1]
-        if not order:
-            order = [m for m in _models_by_availability(0) if tried.count(m) < 2]
-        if not order:
-            log.error("all models rate-limited; %d rules left uncompiled", len(pending))
+        t = providers.pick(3500 + 300 * len(pending), tried)
+        if t is None:
+            log.error("no LLM target available (all cooling down); %d rules left", len(pending))
             break
-        model = order[0]
-        tried.append(model)
+        tried.add(t.name)
         try:
-            got = await _llm(model, pending, feedback, timeout=left)
+            got = await _llm(t, pending, feedback, timeout=left)
         except Exception as e:
-            log.warning("LLM %s failed: %r", model, e)
+            log.warning("LLM %s failed: %s", t.name, type(e).__name__ + ": " + str(e)[:160])
             continue
         still, notes = [], []
         for r in pending:
@@ -297,8 +251,8 @@ async def compile_ruleset(ruleset: dict) -> dict:
     todo = [r for r in enabled if r["text"] not in _cache]
     fresh = {}
     if todo:
-        if not _key():
-            log.error("GROQ_API_KEY not set: rules cannot be compiled")
+        if not providers.pool():
+            log.error("no LLM keys configured: rules cannot be compiled")
         fresh = await _compile_texts([{"id": r["id"], "text": r["text"]} for r in todo], deadline)
     out = []
     for r in enabled:

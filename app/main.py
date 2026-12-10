@@ -26,6 +26,12 @@ app = FastAPI(title="Night Watch", docs_url=None, redoc_url=None, openapi_url=No
 app.router.redirect_slashes = False
 
 
+@app.on_event("startup")
+async def _startup():
+    from .rules import providers
+    log.info("LLM pool: %s", providers.summary())
+
+
 @app.get("/health")
 @app.get("/health/")
 async def health():
