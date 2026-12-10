@@ -76,6 +76,7 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
 - 19:25 daily-quota-aware cooldowns; golden 11/12 still.
+- 20:25 LIVE aa91537: Night 0 7/7, edge 23/23, load_nights -n 5 (real LLM) 30/30, worst 6.2 s.
 - 20:0x golden extended to 24 (empty lists, string-vs-number, negative/huge numbers, not over any, undefined window, Bangla contains_any, feature-definition numbers). 24 rules in ONE call → 7 uncompiled. Fix: chunks of ≤8 compiled in parallel (COMPILE_CHUNK), picker reserves tokens, compile loop keeps trying targets until deadline (was 4 attempts, 429s burned them). NOTE: back-to-back golden runs exhaust TPM → wait ~60 s between runs.
 - 19:50 P3 audit of facts.py vs RL §2: 0 mismatches; applied their 3 hardening notes (geo_is_home types, datetime window math, guards). G-03 was a real sign error (model: not(is_new eq true)); prompt now spells out "paid before" = is_new eq false → golden 12/12 ×2.
 - 19:35 README written. Claude now pushes itself (user's instruction). Live = 6200e91 (`GET /` shows build): Night 0 7/7, edge 23/23.
