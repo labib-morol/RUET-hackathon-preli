@@ -7,7 +7,7 @@ Keys (any of these forms; values never logged):
     GEMINI_API_KEY, GEMINI_API_KEY_2 ...                or  GEMINI_API_KEYS=k1,k2
 Models (comma lists, best first; position = tier):
     GROQ_MODELS    default qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b
-    GEMINI_MODELS  default gemini-2.5-flash
+    GEMINI_MODELS  default gemini-3.5-flash,gemini-3.5-flash-lite
 Every (key, model) pair is one Target with its own rate-limit state. pick() returns the
 best-tier target that is not cooling down, rotating between equal-tier targets so load
 spreads over all keys.
@@ -25,7 +25,7 @@ ENDPOINTS = {
 }
 DEFAULT_MODELS = {
     "groq": "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b",
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash,gemini-3.5-flash-lite",
 }
 
 

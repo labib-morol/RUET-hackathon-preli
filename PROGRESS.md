@@ -1,0 +1,77 @@
+# PROGRESS — Night Watch (RUET CSE Fest 2K27 AI Hackathon, preliminary)
+
+> **Read this first if you are a new agent or teammate.** It is the single source of truth
+> for state, decisions and next steps. Update it after every meaningful change.
+> Problem pack (not in git): `problem/problem_set/` — Problem Statement PDF (PS), Rule
+> Language PDF (RL), `Night_Watch_Night_0.json`. Plan + per-module trap notes: `PLAN.md`.
+
+## Deadlines & hard rules
+- Build window 10 Dec 2026 **6:00–10:00 PM** (BST, UTC+6). Submit form before 10 PM: base URL + repo + video.
+- After 10 PM: **no commits, no redeploys** until 12 Dec 10 PM (48 h evaluation). Service must stay up.
+- Repo must be public or shared with the organizer GitHub account (PS §13).
+- Commits: author = the user (labib-morol). **No "Co-Authored-By: Claude" trailer.**
+- Claude's `git push` is blocked by the permission classifier → **the user pushes**.
+- Secrets live only in `.env` (git-ignored) and Render env vars. Never commit or print them.
+
+## Where things are
+| What | Where |
+|---|---|
+| Live service | https://night-watch-2r3v.onrender.com (Render free, Docker, Singapore, auto-deploy from `main`) |
+| Repo | https://github.com/labib-morol/RUET-hackathon-preli |
+| Local working copy | `C:\Users\T14S\RUET hackathon` (venv in `.venv`) |
+| LLM keys (names only) | `GROQ_API_KEY`, `GROQ_API_KEY_2`, `GEMINI_API_KEY`, `GEMINI_API_KEY_2` |
+
+## Architecture (all in `app/`)
+| File | Role | State |
+|---|---|---|
+| `main.py` | FastAPI: `GET /health`, `POST /decide`; logs LLM pool at startup | done |
+| `validation.py` | PS §7/§8.4 → 400 MALFORMED_JSON / MISSING_FIELD / INVALID_FIELD / UNKNOWN_TYPE / UNKNOWN_SESSION / UNKNOWN_ACCOUNT | done, tested |
+| `sequencer.py` | per-session ordering: park out-of-order requests, gap timeout (oldest waiter + gap_timeout_ms), duplicates → stored response, PAYLOAD_MISMATCH, STALE_SEQ; drain loop runs as its own task; compile starts on ARRIVAL | done, tested |
+| `pipeline.py` | PS §10 steps 1–7: money in, frozen, funds, rules, hold capacity per Dhaka hour, freeze, apply; verdicts; INTERNAL credit; fallback response on crash | done, tested |
+| `session.py` | per-night state (accounts, history, holds, capacity, confirmed fraud) | done |
+| `facts.py` | every RL §2 keyword: event fields, built-ins, all features as one spec table | done, tested (P3 verifying vs PDF) |
+| `rules/evaluator.py` | strict RL §1.4 semantics (bool≠number, missing→false incl. neq/not_in), priority+id order, stop, severity combine | done, tested |
+| `rules/compiler.py` | English → condition JSON via LLM; regex outcome override; number/quoted-string/keyword checks; retry with feedback; cache by text; best-effort (never 422 unless crash); 6.5 s budget | done |
+| `rules/providers.py` | pool of (key × model) targets across Groq + Gemini; per-target rate-limit cooldown; rotation | done |
+| `rules/prompt.py` | system prompt (conventions + keyword table + worked example) | ~3000 tokens; shrink = TODO |
+
+## Decisions (do not re-argue)
+- A1 several rules match → most severe wins (DECLINE > HOLD > APPROVE); reasons in eval order, de-duplicated, NONE dropped if others.
+- A2 duplicate fingerprint excludes `received_at`.
+- A3 gap timeout counted from the oldest parked request.
+- A4 `facts` = every fact read by any ENABLED rule (even after a stop), never `event.*`, unknown names omitted, missing → null.
+- A5 money-in response: APPROVE, ["NONE"], [], [], balance_after, explanation, no facts.
+- Compile best-effort: a rule we can't compile → `{"any": []}` (never matches) and still ACK. 422 only if the compiler crashes.
+- `event.*` facts restricted to keyword-table fields; anything else = missing.
+- "last X" features: MISSING if the latest matching event lacks X (no look-back).
+
+## LLM findings (measured)
+- Groq free tier = **8000 tokens/min per model per ORGANIZATION** (extra keys only help if from other accounts). Prompt ≈ 3000 tokens.
+- Golden set (12 rules, one call): `groq qwen/qwen3.8-27b` 11/12 in 3.8 s · `gemini-3.5-flash` reasoning_effort=none **12/12 in 5.8 s** · same with default thinking 12/12 but 19 s (too slow) · `gemini-3.5-flash-lite` effort=low 10/12 in 3.0 s · `gemini-2.5-flash` → 404 on this endpoint · gemini-3.8-flash / flash-latest → 503 (overloaded at test time).
+- Pool tier 0 (rotated): groq#1/#2 qwen, gemini#1/#2 gemini-3.5-flash.
+
+## Tests (run from repo root with `.venv/Scripts/python`)
+| Command | What | Last result |
+|---|---|---|
+| `tests/test_scenarios.py` | 43 end-to-end mechanics checks, fake compiler, no quota | 43/43 |
+| `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 as the grader sends it | 7/7 local + live |
+| `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 11/12 (G-03 wording) |
+| `tests/harness/bench_models.py provider:model ...` | accuracy+latency per model | see findings |
+| edge script (validation/dup/stale/gap/rush) | was in temp; recreate if needed | 23/23 live |
+
+## Team
+P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: verify `facts.py` vs PDF independently, more scenario nights · P4 docs: golden rules (40+), README, video, form.
+
+## Log
+- 18:10 kit restructured, skeleton pushed (user pushed).
+- 18:25 sequencer/pipeline/facts/evaluator/validation done; Night 0 7/7; edge 23/23.
+- 18:45 Groq compiler; rate-limit discovered; model pool.
+- 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
+- 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
+
+## NEXT (in order)
+1. Shrink prompt tokens (more compiles/min, faster) — re-run golden + bench after.
+2. Live multi-night load test with distinct rulesets (throughput under rate limits; worst-case compile vs 8 s).
+3. Reliability: Render restart behaviour; 30-request burst on free CPU; pinger confirmed by user?
+4. README (design, decisions, tests, AI tools used: Claude Code, Groq, Gemini).
+5. Before 9:30: final deploy, turn OFF Render auto-deploy, record video, submit form, repo visibility.

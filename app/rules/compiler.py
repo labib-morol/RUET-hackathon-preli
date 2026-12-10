@@ -165,6 +165,12 @@ async def _llm(t: providers.Target, rules: list[dict], feedback: str | None, tim
             "response_format": {"type": "json_object"}}
     if "gpt-oss" in t.model:
         body["reasoning_effort"] = os.getenv("REASONING_EFFORT", "low")
+    elif t.provider == "gemini":
+        # Measured 18:5x: gemini-3.5-flash effort=none -> 12/12 golden in 5.8 s (default
+        # thinking: 12/12 but 19 s, too slow for the 8 s limit). *-lite rejects "none".
+        eff = os.getenv("GEMINI_REASONING_EFFORT") or ("low" if "lite" in t.model else "none")
+        if eff != "default":
+            body["reasoning_effort"] = eff
     r = await _client.post(t.url, json=body, timeout=timeout,
                            headers={"Authorization": f"Bearer {t.key}"})
     providers.record(t, r.status_code, r.headers)
