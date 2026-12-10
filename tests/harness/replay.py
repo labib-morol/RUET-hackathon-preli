@@ -48,6 +48,14 @@ def compare(exp_status, exp_body, status, body) -> list[str]:
         got = (body.get("facts") or {}).get(fk, "<absent>")
         if json.dumps(fv) != json.dumps(got):
             errs.append(f"facts.{fk}: expected {json.dumps(fv)} got {json.dumps(got)}")
+    if "facts" in exp_body and isinstance(body.get("facts"), dict):
+        for fk in body["facts"]:
+            if fk.startswith("event."):
+                errs.append(f"facts.{fk}: must not echo event.* fields")
+    if "explanation" in exp_body:
+        expl = body.get("explanation")
+        if not isinstance(expl, str) or not expl.strip():
+            errs.append(f"explanation: expected non-empty string got {expl!r}")
     return errs
 
 
