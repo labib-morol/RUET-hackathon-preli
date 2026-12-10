@@ -70,7 +70,7 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
 |---|---|---|
 | `tests/test_scenarios.py` | 43 end-to-end checks in-process (fake compiler): verdict FRAUD/LEGIT, hold capacity per Dhaka hour, freeze, insufficient funds, INTERNAL, severity/stop/priority, facts shape, 422 + duplicate, features, 12 shuffled parallel nights vs in-order reference | 43/43 |
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 sent exactly like the grader (concurrent waves, out of order) | 7/7 local and live |
-| `tests/harness/golden.py` | Real LLM compiler vs 12 hand-written golden condition trees | 11/12 |
+| `tests/harness/golden.py` | Real LLM compiler vs 12 hand-written golden condition trees | 12/12 |
 | `tests/harness/load_nights.py URL -n 20` | 20 parallel nights with different random rule texts (real LLM) | 0 requests over 8 s; rate-limited rules repaired in background |
 | edge script | duplicates, mismatch, gap timeout (1.5 s), STALE, every validation code, 20 concurrent transfers on one account | 23/23 live |
 

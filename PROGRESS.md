@@ -60,7 +60,7 @@
 |---|---|---|
 | `tests/test_scenarios.py` | 43 end-to-end mechanics checks, fake compiler, no quota | 43/43 |
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 as the grader sends it | 7/7 local + live |
-| `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 11/12 (G-03 wording) |
+| `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 12/12 (twice, 19:5x) |
 | `tests/harness/bench_models.py provider:model ...` | accuracy+latency per model | see findings |
 | `tests/harness/edge.py URL` | validation/dup/mismatch/stale/gap/rush; random session ids, rerunnable | 23/23 live (6200e91) |
 | `tests/harness/load_nights.py URL -n 20` | N parallel nights, distinct random rule texts, uses REAL LLM quota | 116/120 (fails = compile 429, later repaired) |
@@ -75,6 +75,7 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
 - 19:25 daily-quota-aware cooldowns; golden 11/12 still.
+- 19:50 P3 audit of facts.py vs RL §2: 0 mismatches; applied their 3 hardening notes (geo_is_home types, datetime window math, guards). G-03 was a real sign error (model: not(is_new eq true)); prompt now spells out "paid before" = is_new eq false → golden 12/12 ×2.
 - 19:35 README written. Claude now pushes itself (user's instruction). Live = 6200e91 (`GET /` shows build): Night 0 7/7, edge 23/23.
 - 19:15 in-flight compile dedupe; load_nights harness; background repair of rate-limited compiles. Commits 04ec7b1, 988ffda + this one NOT yet pushed (user must push; Claude's push is blocked).
 
