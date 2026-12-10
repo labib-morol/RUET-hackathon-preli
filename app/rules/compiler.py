@@ -31,6 +31,7 @@ import time
 import httpx
 
 from ..facts import KNOWN
+from ..util import is_int
 from . import providers
 from .prompt import SYSTEM
 
@@ -52,6 +53,7 @@ class CompileError(Exception):
 
 
 # ----------------------------------------------------------------------------- outcome
+_QUOTED = re.compile(r'["“”]([^"“”]*)["“”]')
 _REASON_PATTERNS = [
     (r"\bas an?\s+account takeover\b", "ACCOUNT_TAKEOVER"),
     (r"\bas\s+mule activity\b", "MULE_ACTIVITY"),
@@ -64,7 +66,7 @@ _REASON_PATTERNS = [
 
 def outcome_from_text(text: str) -> dict:
     """RL §1.7: outcome words are fixed. Returns the parts we are sure of."""
-    t = text.lower().replace("’", "'")
+    t = _QUOTED.sub(" ", text).lower().replace("’", "'")
     out: dict = {}
     found = {d for w, d in (("decline", "DECLINE"), ("hold", "HOLD"), ("approve", "APPROVE"))
              if re.search(rf"\b{w}\b", t)}
@@ -85,29 +87,33 @@ def outcome_from_text(text: str) -> dict:
 def _valid_cond(c, depth=0) -> bool:
     if not isinstance(c, dict) or depth > 12:
         return False
-    if "all" in c or "any" in c:
-        k = "all" if "all" in c else "any"
-        return isinstance(c[k], list) and all(_valid_cond(x, depth + 1) for x in c[k])
-    if "not" in c:
+    keys = c.keys()
+    if keys in ({"all"}, {"any"}):
+        children = next(iter(c.values()))
+        return isinstance(children, list) and all(_valid_cond(x, depth + 1) for x in children)
+    if keys == {"not"}:
         return _valid_cond(c["not"], depth + 1)
-    if not isinstance(c.get("fact"), str) or c.get("op") not in OPS:
+    if keys != {"fact", "op", "value"} or not isinstance(c["fact"], str) or not c["fact"]:
         return False
-    op, v = c["op"], c.get("value")
-    if op in ("in", "not_in", "contains_any"):
+    op, v = c["op"], c["value"]
+    if not isinstance(op, str) or op not in OPS:
+        return False
+    if op == "contains_any":
+        return isinstance(v, list) and all(isinstance(s, str) for s in v)
+    if op in ("in", "not_in"):
         return isinstance(v, list)
     if op in ("gt", "gte", "lt", "lte"):
-        return isinstance(v, (int, float)) and not isinstance(v, bool)
+        return is_int(v)
     return True
 
 
-def _leaves(c):
+def _walk(c):
+    yield c
     if "all" in c or "any" in c:
         for x in c.get("all", c.get("any", [])):
-            yield from _leaves(x)
+            yield from _walk(x)
     elif "not" in c:
-        yield from _leaves(c["not"])
-    else:
-        yield c
+        yield from _walk(c["not"])
 
 
 def _scalars(v):
@@ -118,7 +124,7 @@ def _scalars(v):
         yield v
 
 
-_QUOTED = re.compile(r"[\"“”]([^\"“”]*)[\"“”]")
+_EXPLICIT_NOT = re.compile(r"\bit\s+is\s+not\s+the\s+case\s+that\b", re.IGNORECASE)
 _NUM = re.compile(r"(?<![\w.])-?\d+(?![\w])")
 
 
@@ -127,7 +133,11 @@ def check_rule(text: str, when: dict) -> list[str]:
     probs = []
     if not _valid_cond(when):
         return ["condition structure is invalid"]
-    leaves = list(_leaves(when))
+    text_wo_quotes = _QUOTED.sub(" ", text)
+    nodes = list(_walk(when))
+    if sum("not" in node for node in nodes) != len(_EXPLICIT_NOT.findall(text_wo_quotes)):
+        probs.append('keep one outer "not" node for each "it is not the case that" and preserve its scope')
+    leaves = [node for node in nodes if "fact" in node]
     for lf in leaves:
         f = lf["fact"]
         if f not in KNOWN and not f.startswith("undefined."):
@@ -137,7 +147,6 @@ def check_rule(text: str, when: dict) -> list[str]:
     for q in quoted:
         if q not in str_vals:
             probs.append(f'quoted text "{q}" from the rule is not a value in the condition')
-    text_wo_quotes = _QUOTED.sub(" ", text)
     text_nums = {int(n) for n in _NUM.findall(text_wo_quotes)}
     val_nums = {x for lf in leaves for x in _scalars(lf.get("value"))
                 if isinstance(x, (int, float)) and not isinstance(x, bool)}

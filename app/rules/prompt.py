@@ -11,14 +11,15 @@ One output rule per input rule, same ids, same order.
 CONDITION LANGUAGE
 condition = {"fact": <keyword>, "op": <op>, "value": <value>}
           | {"all": [condition, ...]} | {"any": [condition, ...]} | {"not": condition}
-ops: eq, neq (value same JSON type as fact) | gt, gte, lt, lte (integer) | in, not_in (array)
+ops: eq, neq (copy the stated value and type) | gt, gte, lt, lte (integer) | in, not_in (array)
      | contains_any (array of strings, case-insensitive substring) | is_missing (value: null)
 
 HOW THE DESK SPEAKS (always true)
 - "X or more" / "at least X" = gte. "X or less" / "no more than X" = lte. "more than X" = gt. "less than X" = lt.
 - "is not equal to" / "is something other than" = neq. "it is not the case that ..." = {"not": ...} over the WHOLE group it covers.
+- For explicit negation, first compile the words inside it as a positive condition, then wrap that condition in {"not": ...}. Never absorb the outer not into a comparison, flip a boolean, or apply De Morgan's laws. An ordinary comparison against a missing fact is false, so negating that comparison is true.
 - "is missing or null" = is_missing (value null).
-- "is one of" = in, "is none of" = not_in (also for one element: ["BD"]). "contains any of these, ignoring case: ..." = contains_any.
+- "is one of" = in, "is none of" = not_in (also for one element: ["BD"]). "contains any of these, ignoring case: ..." = contains_any. Keep exactly the stated list elements in their spoken order.
 - An empty list: "one of an empty list of values, which is never true" -> {"op":"in","value":[]}; "all of an empty list of conditions are met, which is always true" -> {"all":[]}; "any one of an empty list..." -> {"any":[]}.
 - Grouping: "both A and B" / "all of these" / "three things: ..." / "come together" = all. "either A or B" / "any one of these" = any. Follow the spoken grouping EXACTLY; "on top of both of those" adds to the outer all.
 - Numbers are written in digits exactly as in the rule; copy them exactly (may be negative, may be huge). Window minutes are part of the FEATURE NAME, not a value.
@@ -29,6 +30,7 @@ HOW THE DESK SPEAKS (always true)
 - "it's a transfer to a payee they have never paid before" -> counterparty.is_new eq true (this alone implies transfer; do not add an event.type check unless the text separately says the event must be a transfer).
   The OPPOSITE wording "the payee has been paid by this customer before" / "a payee they have paid before" -> counterparty.is_new eq false. Translate the positive statement first, then wrap any "it is not the case that" around it: "it is not the case that the payee has been paid by this customer before" -> {"not":{"fact":"counterparty.is_new","op":"eq","value":false}} (keep the not; never simplify it away).
 - Outcome words: approve / hold (for the analysts) / decline. Reason: "as an account takeover", "as mule activity", "as a social engineering scam", "as card testing", "as a dormant reactivation", "with no fraud reason" (NONE). "freeze the account" -> freeze true (else false). "don't check any further rules" -> stop true; "keep checking the rest" -> stop false.
+- Text inside quotes is a literal condition value even when it contains outcome words.
 - Every part of the condition is said and nothing extra. Do NOT add conditions of your own. The reason code never changes the condition.
 - If the text names something the keyword table below does NOT define (a risk score, a device fingerprint, a feature over a window the table does not list, e.g. failed logins in the 50 minutes before), still build the leaf but use fact "undefined.<short_name>" — it will read as missing. NEVER substitute a nearby keyword.
 

@@ -10,8 +10,8 @@ from __future__ import annotations
 import unicodedata
 from typing import Any, Callable
 
-from ..facts import MISSING
-from ..util import is_num, json_kind
+from ..facts import KNOWN, MISSING
+from ..util import is_int, is_num, json_kind
 
 SEVERITY = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
 
@@ -59,7 +59,13 @@ def _nfc_lower(s: str) -> str:
 
 def _same(a, b) -> bool:
     """Strict JSON equality: True != 1, 1 == 1.0 (both numbers)."""
-    return json_kind(a) == json_kind(b) and a == b
+    if json_kind(a) != json_kind(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[key], b[key]) for key in a)
+    return a == b
 
 
 def leaf(v, op: str, value) -> bool:
@@ -70,9 +76,10 @@ def leaf(v, op: str, value) -> bool:
     if op in ("eq", "neq"):
         if json_kind(v) != json_kind(value):
             return False
-        return (v == value) if op == "eq" else (v != value)
+        same = _same(v, value)
+        return same if op == "eq" else not same
     if op in ("gt", "gte", "lt", "lte"):
-        if not is_num(v) or not is_num(value):
+        if not is_num(v) or not is_int(value):
             return False
         return {"gt": v > value, "gte": v >= value, "lt": v < value, "lte": v <= value}[op]
     if op in ("in", "not_in"):
@@ -81,17 +88,16 @@ def leaf(v, op: str, value) -> bool:
         hit = any(_same(v, e) for e in value)
         return hit if op == "in" else not hit
     if op == "contains_any":
-        if not isinstance(v, str) or not isinstance(value, list):
+        if not isinstance(v, str) or not isinstance(value, list) or not all(isinstance(e, str) for e in value):
             return False
         hay = _nfc_lower(v)
-        return any(isinstance(e, str) and _nfc_lower(e) in hay for e in value)
+        return any(_nfc_lower(e) in hay for e in value)
     return False
 
 
 def facts_read(compiled: dict) -> list[str]:
-    """Every fact name an enabled rule reads, in first-seen order (decision A4: all enabled
-    rules, not only those evaluated before a stop)."""
-    out: list[str] = []
+    """Report table-defined built-ins and features from all enabled rules, in first-seen order."""
+    out: dict[str, None] = {}
 
     def walk(c):
         if "all" in c:
@@ -102,9 +108,11 @@ def facts_read(compiled: dict) -> list[str]:
                 walk(x)
         elif "not" in c:
             walk(c["not"])
-        elif "fact" in c and c["fact"] not in out:
-            out.append(c["fact"])
+        else:
+            name = c.get("fact", "")
+            if name in KNOWN and not name.startswith("event."):
+                out[name] = None
 
     for r in compiled.get("rules", []):
         walk(r["when"])
-    return out
+    return list(out)
