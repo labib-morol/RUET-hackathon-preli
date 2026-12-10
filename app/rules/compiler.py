@@ -317,14 +317,22 @@ async def _compile_chunk(rules: list[dict], deadline: float) -> dict[str, dict]:
     tried: set[str] = set()
     # a 429 costs ~0.3 s, so keep moving down the pool (tier 0 -> gpt-oss -> lite) until the
     # deadline; pick() returns None once every target was tried or is cooling down
-    for _ in range(12):
+    for _ in range(20):
         left = deadline - time.monotonic()
         if not pending or left < 0.8:
             break
         t = providers.pick(3500 + 300 * len(pending), tried)
         if t is None:
-            log.error("no LLM target available (all cooling down); %d rules left", len(pending))
-            break
+            # Every target was tried or is cooling down. A minute-limit 429 clears in seconds:
+            # wait for the first target to come back instead of giving up with ~5 s unused
+            # (measured 21:0x: back-to-back nights got empty rules in 130 ms).
+            back = providers.next_ready_at()
+            if back is None or back > deadline - 1.5:
+                log.error("no LLM target available (all cooling down); %d rules left", len(pending))
+                break
+            await asyncio.sleep(max(0.05, back - time.monotonic()))
+            tried.clear()
+            continue
         tried.add(t.name)
         attempt_timeout = min(left, 3.8) if left > 4.2 else left
         try:
@@ -362,6 +370,59 @@ async def _compile_chunk(rules: list[dict], deadline: float) -> dict[str, dict]:
     return out
 
 
+# ----------------------------------------------------------------------------- batching
+# Measured 21:0x: free quota is ~7 LLM calls/min in total and every call pays the ~3500-token
+# prompt. Nights started together each sent their own 1-2 rule call -> quota gone in a burst
+# -> empty rulesets. Rules from all compiles that start within BATCH_WAIT_S share calls
+# (chunks of <= CHUNK rules). Ids repeat across nights, so a batch uses its own ids and
+# results are mapped back by TEXT.
+BATCH_WAIT_S = float(os.getenv("BATCH_WAIT_S", "0.25"))
+_batch_q: list[tuple[str, float, asyncio.Future]] = []
+_batch_timer: asyncio.Task | None = None
+
+
+async def _batched(texts: list[str], deadline: float) -> dict[str, dict]:
+    global _batch_timer
+    loop = asyncio.get_running_loop()
+    futs: dict[str, asyncio.Future] = {}
+    for t in dict.fromkeys(texts):
+        f = loop.create_future()
+        _batch_q.append((t, deadline, f))
+        futs[t] = f
+    if _batch_timer is None or _batch_timer.done():
+        _batch_timer = loop.create_task(_flush_after_wait())
+    out: dict[str, dict] = {}
+    for t, f in futs.items():
+        try:
+            res = await asyncio.wait_for(asyncio.shield(f), max(0.1, deadline - time.monotonic() + 0.2))
+        except asyncio.TimeoutError:
+            res = None
+        if res is not None:
+            out[t] = res
+    return out
+
+
+async def _flush_after_wait() -> None:
+    await asyncio.sleep(BATCH_WAIT_S)
+    items = list(_batch_q)
+    _batch_q.clear()
+    if not items:
+        return
+    seen: dict[str, None] = {}
+    for t, _, _ in items:
+        seen.setdefault(t, None)
+    rules = [{"id": f"Q{i + 1}", "text": t} for i, t in enumerate(seen)]
+    deadline = min(d for _, d, _ in items)
+    try:
+        res = await _compile_texts(rules, deadline)
+    except Exception:
+        log.exception("batched compile crashed")
+        res = {}
+    for t, _, f in items:
+        if not f.done():
+            f.set_result(res.get(t))
+
+
 async def compile_ruleset(ruleset: dict) -> dict:
     t0 = time.monotonic()
     deadline = t0 + COMPILE_BUDGET_S
@@ -380,7 +441,7 @@ async def compile_ruleset(ruleset: dict) -> dict:
         for r in mine:
             _inflight[r["text"]] = loop.create_future()
         try:
-            fresh = await _compile_texts([{"id": r["id"], "text": r["text"]} for r in mine], deadline)
+            fresh = await _batched([r["text"] for r in mine], deadline)
         finally:
             for r in mine:
                 fut = _inflight.pop(r["text"], None)
@@ -443,7 +504,7 @@ async def _repair(compiled: dict, failed: list[dict]) -> None:
         _patch_cached()
         if not pending:
             break
-        await _compile_texts(pending, time.monotonic() + 7)
+        await _batched([r["text"] for r in pending], time.monotonic() + 7)
         _patch_cached()
     if pending:
         log.error("rules %s never compiled", [r["id"] for r in pending])

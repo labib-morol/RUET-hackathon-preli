@@ -118,6 +118,14 @@ def summary() -> str:
     return ", ".join(t.name for t in pool()) or "NO LLM KEYS CONFIGURED"
 
 
+def next_ready_at() -> float | None:
+    """Monotonic time at which the first cooling-down target is usable again (None: no pool).
+    Daily-quota targets (cooldown >= 10 min) are ignored."""
+    now = time.monotonic()
+    soon = [t.cooldown_until for t in pool() if t.cooldown_until - now < 600]
+    return max(now, min(soon)) if soon else None
+
+
 def pick(need_tokens: int, exclude: set[str]) -> Target | None:
     now = time.monotonic()
     for t in pool():
