@@ -17,7 +17,7 @@ row by row. Generic semantics (RL §1.6):
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Callable
 
 from .util import MONEY_OUT, dhaka, is_int, json_kind
@@ -150,19 +150,25 @@ def get_fact(name: str, ev: dict, s) -> Any:
 
 
 def _mins(later, earlier) -> int:
-    return int((later - earlier).total_seconds() // 60)
+    return (later - earlier) // timedelta(minutes=1)      # exact integer math, floor
 
 
 def _builtin(name: str, ev: dict, s) -> Any:
     t = ev["type"]
     if name == "account.balance":
-        return s.available(ev["account_id"]) if t in MONEY_OUT else MISSING
+        if t not in MONEY_OUT:
+            return MISSING
+        bal = s.available(ev["account_id"])
+        return MISSING if bal is None else bal
     if name == "txn.hour":
         return dhaka(ev["_ts"]).hour if t in MONEY_OUT else MISSING
     if name == "txn.geo_is_home":
-        if t not in MONEY_OUT or path(ev, "geo") is MISSING:
+        # only TRANSFER / MFS_CASHOUT carry geo (PS §7); an unlisted extra "geo" on another
+        # type must be ignored (PS §7.2)
+        home = path(ev, "customer.home_geo")
+        if t not in ("TRANSFER", "MFS_CASHOUT") or path(ev, "geo") is MISSING or home is MISSING:
             return MISSING
-        return ev["geo"] == path(ev, "customer.home_geo")
+        return ev["geo"] == home
     if name == "txn.amount_pct_of_monthly_avg":
         if t not in MONEY_OUT:
             return MISSING
@@ -183,6 +189,8 @@ def _builtin(name: str, ev: dict, s) -> Any:
         return cp.get("account_id") in s.confirmed_fraud
     if name == "counterparty.mins_since_beneficiary_add":
         cust, payee = path(ev, "customer.id"), cp.get("account_id")
+        if cust is MISSING or payee is None:
+            return MISSING
         for e in reversed(s.history):
             if (e["type"] == "BENEFICIARY_ADD" and path(e, "customer.id") == cust
                     and path(e, "beneficiary.account_id") == payee):
@@ -215,8 +223,8 @@ def _feature(spec: tuple, ev: dict, s) -> Any:
                 return path(e, field)        # MISSING if that latest event lacks it
         return MISSING
 
-    lo = t.timestamp() - window * 60
-    pool = [e for e in s.history if lo <= e["_ts"].timestamp() <= t.timestamp() and qualifies(e)]
+    lo = t - timedelta(minutes=window)
+    pool = [e for e in s.history if lo <= e["_ts"] <= t and qualifies(e)]
     if include_current and qualifies(ev):
         pool.append(ev)
 
