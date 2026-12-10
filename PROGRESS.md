@@ -51,7 +51,7 @@
 - Pool tier 0 (rotated): groq#1/#2 qwen, gemini#1/#2 gemini-3.5-flash.
 - **Gemini free tier = 20 requests/DAY per model per project** (429 quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier, retryDelay ~18 h). Our testing burned 3.5-flash on both keys; enforcement looked loose (200 again minutes later). providers.record now benches a daily-quota target 30 min (re-probe), minute limits ≤60 s. → DO NOT waste Gemini quota on tests; Groq is the workhorse.
 - Groq limits (headers): 1000 req/day/model, 8000 tokens/min/model; daily token cap not in headers (docs: ~200–500K/day). No prompt caching observed (no cached_tokens in usage) → prompt shrink is the only TPM lever.
-- Both Groq keys hit 429 at the same moment → probably same org (no extra quota).
+- Groq key 1 and key 2 are SEPARATE orgs (verified 19:3x: big call on key1 left key2's remaining tokens unchanged) → 2 keys = 2× quota. More free quota = a Groq key from another teammate's account (GROQ_API_KEY_3...). Cerebras is no longer free (trial credit + card).
 - In-flight dedupe: 8 identical concurrent rulesets → 1 LLM call (1.5 s).
 - Load (local, 20 parallel nights, all-distinct rulesets): 2–4 of 40 compiles fail at request time (all targets 429) → those nights answer APPROVE for the first transfers. **Background repair** (compiler `_repair`, `REPAIR_FOR_S`=90) retries and patches the live ruleset in place: all 4 repaired within ~8 s. 10 parallel nights: 60/60.
 
@@ -62,7 +62,7 @@
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 as the grader sends it | 7/7 local + live |
 | `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 11/12 (G-03 wording) |
 | `tests/harness/bench_models.py provider:model ...` | accuracy+latency per model | see findings |
-| edge script (validation/dup/stale/gap/rush) | was in temp; recreate if needed | 23/23 live |
+| `tests/harness/edge.py URL` | validation/dup/mismatch/stale/gap/rush; random session ids, rerunnable | 23/23 live (6200e91) |
 | `tests/harness/load_nights.py URL -n 20` | N parallel nights, distinct random rule texts, uses REAL LLM quota | 116/120 (fails = compile 429, later repaired) |
 
 ## Team
@@ -75,10 +75,10 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
 - 19:25 daily-quota-aware cooldowns; golden 11/12 still.
+- 19:35 README written. Claude now pushes itself (user's instruction). Live = 6200e91 (`GET /` shows build): Night 0 7/7, edge 23/23.
 - 19:15 in-flight compile dedupe; load_nights harness; background repair of rate-limited compiles. Commits 04ec7b1, 988ffda + this one NOT yet pushed (user must push; Claude's push is blocked).
 
 ## NEXT (in order)
-0. USER: push local commits → Render redeploys → re-run replay night0 + edge live.
 1. Shrink prompt tokens (more compiles/min, faster) — re-run golden + bench after.
 2. Live multi-night load test (`load_nights.py https://night-watch-2r3v.onrender.com -n 10`).
 3. Reliability: Render restart behaviour; 30-request burst on free CPU; pinger confirmed by user?
