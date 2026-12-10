@@ -11,7 +11,7 @@ One output rule per input rule, same ids, same order.
 CONDITION LANGUAGE
 condition = {"fact": <keyword>, "op": <op>, "value": <value>}
           | {"all": [condition, ...]} | {"any": [condition, ...]} | {"not": condition}
-ops: eq, neq (copy the stated value and type) | gt, gte, lt, lte (integer) | in, not_in (array)
+ops: eq, neq (copy the stated value and type) | gt, gte, lt, lte (normally an integer) | in, not_in (array)
      | contains_any (array of strings, case-insensitive substring) | is_missing (value: null)
 
 HOW THE DESK SPEAKS (always true)
@@ -25,6 +25,7 @@ HOW THE DESK SPEAKS (always true)
 - Numbers are written in digits exactly as in the rule; copy them exactly (may be negative, may be huge). Window minutes are part of the FEATURE NAME, not a value.
 - Quoted text ("Cash", "GROCERY", Bangla) is a string value: copy exactly, keep case, spacing and script.
 - Types: booleans true/false; null is null. "the number 1" -> 1 (number). "the string \"7000\"" -> "7000" (string). Keep the stated type even if it seems wrong; never "fix" it.
+- Keep the spoken operator too. "The amount is more than the string \"7000\"" -> {"fact":"event.amount","op":"gt","value":"7000"}. Preserve strings, booleans, and null in numeric comparisons when stated. The evaluator handles the type mismatch.
 - Published enums may be said in words: "sent by RTGS" -> event.rail eq "RTGS"; "elderly customers" -> event.customer.segment eq "ELDERLY"; "aged 60 or more" -> event.customer.age_band eq "60+"; "aged 18 to 25" -> "18-25"; "online card payment" -> event.entry_mode eq "ONLINE"; "in person / at a point of sale" -> "POS"; "an MFS cash-out" -> event.type eq "MFS_CASHOUT"; "a transfer" (as a condition) -> event.type eq "TRANSFER".
   Values: rail NPSB|BEFTN|RTGS|INTERNAL; segment STUDENT|SALARIED|BUSINESS|ELDERLY|EXPAT_FAMILY|GENERAL; age_band 18-25|26-35|36-45|46-59|60+; entry_mode ONLINE|POS; verdict FRAUD|LEGIT.
 - "it's a transfer to a payee they have never paid before" -> counterparty.is_new eq true (this alone implies transfer; do not add an event.type check unless the text separately says the event must be a transfer).

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from app.rules import compiler, providers
+from app.rules.evaluator import holds
 
 
 GOLDEN = json.loads(Path(__file__).with_name("golden_rules.json").read_text(encoding="utf-8"))
@@ -35,6 +36,28 @@ class CompilerTests(unittest.TestCase):
         when = {"fact": "event.memo", "op": "eq", "value": "it is not the case that"}
 
         self.assertEqual(compiler.check_rule(text, when), [])
+
+    def test_numeric_comparisons_keep_explicit_mismatched_operands(self):
+        cases = [
+            ("gt", 'more than the string "7000"', "7000"),
+            ("gte", "at least true", True),
+            ("lt", "less than null", None),
+            ("lte", "no more than false", False),
+        ]
+        for op, wording, value in cases:
+            leaf = {"fact": "event.amount", "op": op, "value": value}
+            for negate in (False, True):
+                with self.subTest(op=op, negate=negate):
+                    prefix = "it is not the case that " if negate else ""
+                    text = (f"If {prefix}the amount is {wording}, hold it as mule activity "
+                            "and keep checking the rest.")
+                    when = {"not": leaf} if negate else leaf
+
+                    parts, problems = compiler._finish(text, {"when": when})
+
+                    self.assertEqual(problems, [])
+                    self.assertEqual(parts["when"], when)
+                    self.assertIs(holds(parts["when"], lambda _: 9000), negate)
 
     def test_rejects_malformed_generated_conditions(self):
         cases = [

@@ -103,7 +103,8 @@ def _valid_cond(c, depth=0) -> bool:
     if op in ("in", "not_in"):
         return isinstance(v, list)
     if op in ("gt", "gte", "lt", "lte"):
-        return is_int(v)
+        # Keep spoken scalar type mismatches so the evaluator can return false under this leaf.
+        return is_int(v) or isinstance(v, (str, bool)) or v is None
     return True
 
 
@@ -126,6 +127,10 @@ def _scalars(v):
 
 _EXPLICIT_NOT = re.compile(r"\bit\s+is\s+not\s+the\s+case\s+that\b", re.IGNORECASE)
 _NUM = re.compile(r"(?<![\w.])-?\d+(?![\w])")
+_WINDOW_MINUTES = re.compile(
+    r"\b(\d+)\s+minutes?\s+before\b|\b(?:last|prior|previous|preceding)\s+(\d+)\s+minutes?\b",
+    re.IGNORECASE,
+)
 
 
 def check_rule(text: str, when: dict) -> list[str]:
@@ -151,6 +156,9 @@ def check_rule(text: str, when: dict) -> list[str]:
     val_nums = {x for lf in leaves for x in _scalars(lf.get("value"))
                 if isinstance(x, (int, float)) and not isinstance(x, bool)}
     window_nums = {int(n) for lf in leaves for n in re.findall(r"(\d+)m(?:_inc)?$", lf["fact"])}
+    if any(lf["fact"].startswith("undefined.") for lf in leaves):
+        # Undefined fact names need not encode the spoken window in a suffix.
+        window_nums.update(int(before or recent) for before, recent in _WINDOW_MINUTES.findall(text_wo_quotes))
     for n in val_nums:
         if n not in text_nums:
             probs.append(f"number {n} is not in the rule text")
