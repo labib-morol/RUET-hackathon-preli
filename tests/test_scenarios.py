@@ -374,12 +374,30 @@ async def s_parallel_nights(c):
           sorted({b["decision"] for _, b in expected}) , ["APPROVE", "DECLINE", "HOLD"])
 
 
+async def s_unlisted_fields(c):
+    """PS §7.2: unlisted fields must be ignored. f.cust_amt_60m sums amounts over transfers OR
+    LOGINS of the customer, skipping events without an amount: an extra "amount" on a LOGIN
+    must not count. An extra "geo" on a CARD_TXN must not make txn.geo_is_home present."""
+    probe = [{"fact": f, "op": "is_missing", "value": None} for f in
+             ("f.cust_amt_60m", "txn.geo_is_home")]
+    n = Night(c, {"A-1": 900000}, ruleset(rule("P", {"any": probe}, "APPROVE")))
+    await n.start()
+    await n.other("LOGIN", 1, device_id="D-1", geo="Dhaka", success=True, amount=99999)
+    await n.transfer(2, 1000)
+    s, b = await n.transfer(3, 500)
+    check("unlisted amount on LOGIN ignored by cust_amt_60m", b["facts"]["f.cust_amt_60m"], 1000)
+    s, b = await n.send(n.env("CARD_TXN", 4, customer=customer(), account_id="A-1", amount=50,
+                              card_id="K-1", merchant={"id": "M", "category": "G", "country": "BD"},
+                              entry_mode="POS", geo="Rajshahi", extra={"x": 1}))
+    check("unlisted geo on CARD_TXN -> geo_is_home null", (s, b["facts"]["txn.geo_is_home"]), (200, None))
+
+
 async def main() -> int:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
         for fn in (s_verdict_fraud, s_verdict_legit, s_verdict_no_effect, s_capacity, s_freeze,
                    s_insufficient_before_rules, s_internal, s_severity_stop_priority,
-                   s_facts_shape, s_422_and_dup, s_features, s_parallel_nights):
+                   s_facts_shape, s_422_and_dup, s_features, s_unlisted_fields, s_parallel_nights):
             try:
                 await fn(c)
             except Exception as e:

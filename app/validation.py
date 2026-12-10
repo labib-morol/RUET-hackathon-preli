@@ -226,6 +226,36 @@ CHECKS = {
 }
 
 
+# PS §7.3: the fields of each type. PS §7.2: "Fields that are not listed in this document may
+# appear on any event. Ignore them." Dropping them here means no fact, feature or fingerprint
+# can see them: e.g. an extra "amount" on a LOGIN must not enter f.cust_amt_60m, an extra
+# "geo" on a CARD_TXN must not make txn.geo_is_home / event.geo present.
+ENVELOPE = {"session_id", "seq", "type", "ts", "received_at"}
+TYPE_FIELDS = {
+    "ANALYST_VERDICT": {"ref_seq", "verdict"},
+    "BENEFICIARY_ADD": {"customer", "beneficiary"},
+    "BILL_PAY": {"customer", "account_id", "amount", "biller_category"},
+    "CARD_TXN": {"customer", "account_id", "amount", "card_id", "merchant", "entry_mode"},
+    "DEVICE_CHANGE": {"customer", "old_device_id", "new_device_id"},
+    "LOGIN": {"customer", "device_id", "geo", "success"},
+    "MFS_CASHOUT": {"customer", "account_id", "amount", "agent_id", "geo", "memo"},
+    "PASSWORD_RESET": {"customer", "device_id", "method"},
+    "REMITTANCE_IN": {"customer", "account_id", "amount", "source_country"},
+    "RULES_UPDATE": {"rules"},
+    "SALARY_CREDIT": {"customer", "account_id", "amount", "source"},
+    "SESSION_END": set(),
+    "SESSION_START": {"config"},
+    "SIM_SWAP": {"customer"},
+    "TRANSFER": {"customer", "account_id", "amount", "rail", "device_id", "geo", "counterparty", "memo"},
+}
+
+
+def _drop_unlisted(ev: dict) -> None:
+    keep = ENVELOPE | TYPE_FIELDS[ev["type"]]
+    for k in [k for k in ev if k not in keep and not k.startswith("_")]:
+        del ev[k]
+
+
 def validate(raw: bytes, sessions: dict):
     try:
         try:
@@ -254,6 +284,7 @@ def validate(raw: bytes, sessions: dict):
             if typ == "TRANSFER" and ev["rail"] == "INTERNAL" \
                     and ev["counterparty"]["account_id"] not in accounts:
                 raise Invalid("UNKNOWN_ACCOUNT")
+        _drop_unlisted(ev)
         return ev, None
     except Invalid as e:
         return None, (e.status, e.code)
