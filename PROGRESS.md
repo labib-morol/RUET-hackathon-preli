@@ -50,6 +50,7 @@
 - Golden set (12 rules, one call): `groq qwen/qwen3.8-27b` 11/12 in 3.8 s · `gemini-3.5-flash` reasoning_effort=none **12/12 in 5.8 s** · same with default thinking 12/12 but 19 s (too slow) · `gemini-3.5-flash-lite` effort=low 10/12 in 3.0 s · `gemini-2.5-flash` → 404 on this endpoint · gemini-3.8-flash / flash-latest → 503 (overloaded at test time).
 - Pool tier 0 (rotated): groq#1/#2 qwen, gemini#1/#2 gemini-3.5-flash.
 - **Gemini free tier = 20 requests/DAY per model per project** (429 quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier, retryDelay ~18 h). Our testing burned 3.5-flash on both keys; enforcement looked loose (200 again minutes later). providers.record now benches a daily-quota target 30 min (re-probe), minute limits ≤60 s. → DO NOT waste Gemini quota on tests; Groq is the workhorse.
+- **Groq qwen/qwen3.8-27b has a hidden 1000 OUTPUT-tokens/min limit (OTPM)**; without max_tokens Groq assumes 2048 and rejects with 429 "Request too large" → qwen was refused on most multi-rule calls before 20:15! Fix: always send max_tokens (qwen min(1000,150n+150)), chunks of 6. qwen ≈118 output tokens/rule → ~7 rules/min/key on qwen. gpt-oss-120b/20b accept 7900 max_tokens (no OTPM seen). gpt-oss-20b sometimes fails json_object validation (400). gpt-oss-120b one-call 24 rules = 11/24 (weak fallback).
 - Groq limits (headers): 1000 req/day/model, 8000 tokens/min/model; daily token cap not in headers (docs: ~200–500K/day). No prompt caching observed (no cached_tokens in usage) → prompt shrink is the only TPM lever.
 - Groq key 1 and key 2 are SEPARATE orgs (verified 19:3x: big call on key1 left key2's remaining tokens unchanged) → 2 keys = 2× quota. More free quota = a Groq key from another teammate's account (GROQ_API_KEY_3...). Cerebras is no longer free (trial credit + card).
 - In-flight dedupe: 8 identical concurrent rulesets → 1 LLM call (1.5 s).
@@ -60,7 +61,7 @@
 |---|---|---|
 | `tests/test_scenarios.py` | 43 end-to-end mechanics checks, fake compiler, no quota | 43/43 |
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 as the grader sends it | 7/7 local + live |
-| `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 12/12 (twice, 19:5x) |
+| `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` (24 rules) — wait 60 s between runs | 24/24 (20:2x) |
 | `tests/harness/bench_models.py provider:model ...` | accuracy+latency per model | see findings |
 | `tests/harness/edge.py URL` | validation/dup/mismatch/stale/gap/rush; random session ids, rerunnable | 23/23 live (6200e91) |
 | `tests/harness/load_nights.py URL -n 20` | N parallel nights, distinct random rule texts, uses REAL LLM quota | 116/120 (fails = compile 429, later repaired) |
@@ -75,6 +76,7 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
 - 19:25 daily-quota-aware cooldowns; golden 11/12 still.
+- 20:0x golden extended to 24 (empty lists, string-vs-number, negative/huge numbers, not over any, undefined window, Bangla contains_any, feature-definition numbers). 24 rules in ONE call → 7 uncompiled. Fix: chunks of ≤8 compiled in parallel (COMPILE_CHUNK), picker reserves tokens, compile loop keeps trying targets until deadline (was 4 attempts, 429s burned them). NOTE: back-to-back golden runs exhaust TPM → wait ~60 s between runs.
 - 19:50 P3 audit of facts.py vs RL §2: 0 mismatches; applied their 3 hardening notes (geo_is_home types, datetime window math, guards). G-03 was a real sign error (model: not(is_new eq true)); prompt now spells out "paid before" = is_new eq false → golden 12/12 ×2.
 - 19:35 README written. Claude now pushes itself (user's instruction). Live = 6200e91 (`GET /` shows build): Night 0 7/7, edge 23/23.
 - 19:15 in-flight compile dedupe; load_nights harness; background repair of rate-limited compiles. Commits 04ec7b1, 988ffda + this one NOT yet pushed (user must push; Claude's push is blocked).
