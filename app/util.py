@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 DHAKA = timezone(timedelta(hours=6))
 
-TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+06:00$")  # PS §7.2: always +06:00
 
 MONEY_IN = {"SALARY_CREDIT", "REMITTANCE_IN"}
 MONEY_OUT = {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}

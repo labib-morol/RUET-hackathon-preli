@@ -223,7 +223,7 @@ def test_builtin_account_balance():
 def test_builtin_txn_hour_dhaka():
     s = make_session()
     # 18:30 UTC is 00:30 next day in Dhaka (UTC+06:00)
-    utc_dt = parse_ts("2026-12-10T18:30:00+00:00")
+    utc_dt = datetime.fromisoformat("2026-12-10T18:30:00+00:00")  # non-+06:00 offsets are rejected by validation; test the conversion directly
     assert get_fact("txn.hour", ev("CARD_TXN", utc_dt), s) == 0
     dhaka_dt = parse_ts("2026-12-10T23:59:59+06:00")
     assert get_fact("txn.hour", ev("BILL_PAY", dhaka_dt), s) == 23
@@ -271,7 +271,7 @@ def test_builtin_counterparty_facts():
     assert get_fact("counterparty.confirmed_fraud", t_new, s) is True
 
     # 18:30+00:00 on 2026-12-10 is 2026-12-11 in Dhaka -> 10 days after 2026-12-01
-    utc_dt = parse_ts("2026-12-10T18:30:00+00:00")
+    utc_dt = datetime.fromisoformat("2026-12-10T18:30:00+00:00")  # non-+06:00 offsets are rejected by validation; test the conversion directly
     t_old = ev("TRANSFER", utc_dt, payee="X-GOOD", first_seen="2026-12-01")
     assert get_fact("counterparty.is_new", t_old, s) is False
     assert get_fact("counterparty.first_seen_days", t_old, s) == 10
