@@ -40,7 +40,8 @@ async def health():
 
 @app.get("/")
 async def root():
-    return {"status": "ok", "service": "night-watch"}
+    return {"status": "ok", "service": "night-watch",
+            "build": (os.getenv("RENDER_GIT_COMMIT") or "local")[:7]}
 
 
 @app.post("/decide")
