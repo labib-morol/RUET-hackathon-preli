@@ -51,11 +51,22 @@ class Sequencer:
         self.draining = False
         self.drain_task: asyncio.Task | None = None
         self.timer: asyncio.TimerHandle | None = None
+        self.last_active = time.monotonic()
+        self.end_seen = False
+
+    def evictable(self, now: float, ended_ttl: float, idle_ttl: float) -> bool:
+        if self.waiting or self.draining:
+            return False
+        idle = now - self.last_active
+        return idle > idle_ttl or (self.end_seen and idle > ended_ttl)
 
     # ------------------------------------------------------------------ entry
     async def submit(self, event: dict) -> tuple[int, dict]:
         seq = event["seq"]
         fp = fingerprint(event)
+        self.last_active = time.monotonic()
+        if event["type"] == "SESSION_END":
+            self.end_seen = True
 
         if seq in self.responses:                       # duplicate of an answered event
             if self.fingerprints[seq] != fp:

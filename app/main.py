@@ -44,6 +44,19 @@ async def root():
             "build": (os.getenv("RENDER_GIT_COMMIT") or "local")[:7]}
 
 
+ENDED_TTL_S = float(os.getenv("ENDED_TTL_S", "1800"))     # 30 min after SESSION_END
+IDLE_TTL_S = float(os.getenv("IDLE_TTL_S", "21600"))      # 6 h without any request
+
+
+def _evict_old() -> None:
+    """~1.4 MB per 200-event night; Render free has 512 MB for a 48 h grading window. Drop
+    nights that ended 30 min ago (or went silent 6 h ago) so memory cannot run out."""
+    now = time.monotonic()
+    for sid in [k for k, q in SESSIONS.items() if q.evictable(now, ENDED_TTL_S, IDLE_TTL_S)]:
+        del SESSIONS[sid]
+        log.info("evicted night %s", sid)
+
+
 @app.post("/decide")
 @app.post("/decide/")
 async def decide(request: Request):
@@ -59,6 +72,7 @@ async def decide(request: Request):
     try:
         seqr = SESSIONS.get(sid)
         if seqr is None:                       # validation guarantees: SESSION_START
+            _evict_old()
             seqr = SESSIONS[sid] = Sequencer(new_session(ev))
         status, body = await seqr.submit(ev)
     except Exception:
