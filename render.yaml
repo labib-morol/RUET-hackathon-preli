@@ -1,9 +1,15 @@
-# Render blueprint. Use a PAID always-on instance type: the free tier sleeps
-# when idle, and the first grader request then waits for a cold start.
+# Render blueprint (free plan). Keep it awake with an external pinger on /health
+# (Render free sleeps after ~15 min without traffic).
 services:
   - type: web
-    name: ruet-hackathon-api
+    name: night-watch
     runtime: docker
-    plan: starter
+    plan: free
+    region: singapore
     healthCheckPath: /health
-    autoDeploy: false   # after 10 PM nothing may change: no accidental redeploys
+    autoDeploy: true          # TURN OFF in the dashboard after the final deploy (before 10 PM)
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false           # set the value in the Render dashboard, never in git
+      - key: GROQ_MODELS
+        value: qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b
