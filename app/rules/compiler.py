@@ -145,6 +145,9 @@ _WINDOW_MINUTES = re.compile(
     r"\b(\d+)\s+minutes?\s+before\b|\b(?:last|prior|previous|preceding)\s+(\d+)\s+minutes?\b",
     re.IGNORECASE,
 )
+_INCL_TWIN = {"f.senders_to_cp_60m": "f.payers_60m", "f.out_sum_30m_inc": "f.out_sum_30m"}
+_EXCL_TWIN = {v: k for k, v in _INCL_TWIN.items()}
+_OTHER_INCL = {"f.senders_15m", "f.cp_senders_30m", "f.agents_90m", "f.card_max_120m"}
 _OPEN_TEXT_FACTS = {
     "event.memo", "f.last_memo", "f.last_out_memo",
     "event.merchant.category", "event.biller_category",
@@ -217,6 +220,15 @@ def check_rule(text: str, when: dict) -> list[str]:
                     f"boundary operator mismatch for {val}: expected one of "
                     f"{sorted(expected_ops[val])}, got {lf['op']!r}"
                 )
+    # Twins that differ only by counting the current event (RL §2): the text decides.
+    says_incl = bool(re.search(r"\bincluding\s+(?:this|the\s+current)\b", text_wo_quotes, re.I))
+    for lf in leaves:
+        if lf["fact"] in _INCL_TWIN and not says_incl:
+            probs.append(f"{lf['fact']} counts the current event but the text does not say "
+                         f"'including this one': use {_INCL_TWIN[lf['fact']]}")
+        if lf["fact"] in _EXCL_TWIN and says_incl and not any(
+                x["fact"] in _INCL_TWIN or x["fact"] in _OTHER_INCL for x in leaves):
+            probs.append(f"the text says 'including this one': use {_EXCL_TWIN[lf['fact']]}")
     ops_used = {lf["op"] for lf in leaves}
     if re.search(r"\bcontains\s+any\s+of\b", text_wo_quotes, re.I) and "contains_any" not in ops_used:
         probs.append('text says "contains any of" so op must be "contains_any"')

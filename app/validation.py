@@ -208,12 +208,16 @@ def _start(ev):
     ts_(c, "night_end")
     i_(c, "hold_capacity_per_hour", 0)
     i_(c, "gap_timeout_ms", 0)
+    seen: set[str] = set()
     for a in a_(c, "accounts"):
         if not isinstance(a, dict):
             raise Invalid("INVALID_FIELD")
-        s_(a, "account_id")
+        aid = s_(a, "account_id")
         s_(a, "customer_id")
-        i_(a, "balance")
+        i_(a, "balance", 0)                 # an opening balance cannot be negative
+        if aid in seen:                     # duplicate id would silently overwrite
+            raise Invalid("INVALID_FIELD")
+        seen.add(aid)
     o_(c, "rules")
 
 

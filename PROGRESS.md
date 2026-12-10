@@ -31,7 +31,7 @@
 | `session.py` | per-night state (accounts, history, holds, capacity, confirmed fraud) | done |
 | `facts.py` | every RL §2 keyword: event fields, built-ins, all features as one spec table | done, tested (P3 verifying vs PDF) |
 | `rules/evaluator.py` | strict RL §1.4 semantics (bool≠number, missing→false incl. neq/not_in), priority+id order, stop, severity combine | done, tested |
-| `rules/compiler.py` | English → condition JSON via LLM; regex outcome override; number/quoted-string/keyword checks; retry with feedback; cache by text; best-effort (never 422 unless crash); 6.5 s budget | done |
+| `rules/compiler.py` | English → condition JSON via LLM; regex outcome override; number/quoted-string/keyword checks; retry with feedback; cache by text; best-effort (never 422 unless crash); 5.8 s budget; cross-night batching | done |
 | `rules/providers.py` | pool of (key × model) targets across Groq + Gemini; per-target rate-limit cooldown; rotation | done |
 | `rules/prompt.py` | system prompt (conventions + keyword table + worked example) | ~3000 tokens; shrink = TODO |
 
@@ -84,6 +84,7 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 Open judgment calls: none remaining on A1/A2 (confirmed by Organizer Clarifications #1–#3).
 
 ## Log
+- 21:28 Organizer clarification CONFIRMED (strictest wins; reasons only from winning-decision rules; dup ignores received_at). ChatGPT review triaged: kept background repair (scoring is per check; repair only turns wrong answers right; 422 is never expected), fallback already DECLINE, operator checks already exist (verified they reject opposites). Applied: negative opening balance / duplicate account id -> INVALID_FIELD; docs budget 5.8 s; 8 opposing-pair golden rules; include/exclude twin check + prompt (G-02 miss) -> golden 32/32.
 - 21:10 Reviewed teammate commits b6ae3a6/09d3e72 (OK; reason_codes-filter cites "Organizer Clarification" — UNVERIFIED, asked user). Found burst weakness: back-to-back 5-night load → 20/30 (all targets cooling, empty rulesets). Fix: cross-night batching of rule compiles (BATCH_WAIT_S 0.25, ids per batch, mapped by text) + wait for first cooled target. Now 2×5 nights 30/30, 2×10 nights 60/60, worst 4.9 s. Asked user for teammates' Groq keys (GROQ_API_KEY_3/4).
 - 21:00 ChatGPT 3-stage audit hardening: added boundary-operator (`gt`/`gte`/`lt`/`lte`), explicit-op (`contains_any`/`in`/`not_in`/`neq`), and open-text quoted-string checks to `compiler.check_rule`; made `_drop_unlisted` recursive across `customer`/`counterparty`/`beneficiary`/`merchant` and top-level `_` keys; added `log.exception` in `facts.get_fact` and safe `DECLINE` on `MONEY_OUT` crash fallback; synchronized `README.md` 422/best-effort wording. Retained best-effort compilation + `_repair` (returning 422 on rate limits loses marks per RL §1.8).
 - 20:4x full line-by-line audit vs PS/RL PDFs & Organizer Clarifications: fixed `evaluator.py` `reason_codes` to include only winning-decision reasons (Clarification #2); fixed `providers.py` `remaining_tokens` permanent demotion, global tiers (`qwen` tier 0 before `gemini-3.5-flash` tier 1), and 5xx cooldown; tightened `compiler.py` (`COMPILE_BUDGET_S`=5.8s, per-attempt 3.8s timeout, bare reason & freeze-this-account fallback, `_repair` cache check before sleep/retry, `mine` dedupe) and `sequencer.py` stale timer cleanup.

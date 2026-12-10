@@ -454,5 +454,140 @@
   "reason": "NONE",
   "freeze": false,
   "stop": false
+ },
+ {
+  "id": "G-25",
+  "text": "Hold it for the analysts as mule activity when the amount is more than 50000 Taka, and keep checking the rest.",
+  "when": {
+   "fact": "event.amount",
+   "op": "gt",
+   "value": 50000
+  },
+  "decision": "HOLD",
+  "reason": "MULE_ACTIVITY",
+  "freeze": false,
+  "stop": false
+ },
+ {
+  "id": "G-26",
+  "text": "Hold it for the analysts as mule activity when the amount is at least 50000 Taka, and keep checking the rest.",
+  "when": {
+   "fact": "event.amount",
+   "op": "gte",
+   "value": 50000
+  },
+  "decision": "HOLD",
+  "reason": "MULE_ACTIVITY",
+  "freeze": false,
+  "stop": false
+ },
+ {
+  "id": "G-27",
+  "text": "Approve it with no fraud reason when the amount is less than 500 Taka, and keep checking the rest.",
+  "when": {
+   "fact": "event.amount",
+   "op": "lt",
+   "value": 500
+  },
+  "decision": "APPROVE",
+  "reason": "NONE",
+  "freeze": false,
+  "stop": false
+ },
+ {
+  "id": "G-28",
+  "text": "Approve it with no fraud reason when the amount is no more than 500 Taka, and keep checking the rest.",
+  "when": {
+   "fact": "event.amount",
+   "op": "lte",
+   "value": 500
+  },
+  "decision": "APPROVE",
+  "reason": "NONE",
+  "freeze": false,
+  "stop": false
+ },
+ {
+  "id": "G-29",
+  "text": "Decline it as mule activity when two things hold: it is not the case that it was sent by NPSB, and the amount is 1000 Taka or more. Don't check any further rules.",
+  "when": {
+   "all": [
+    {
+     "not": {
+      "fact": "event.rail",
+      "op": "eq",
+      "value": "NPSB"
+     }
+    },
+    {
+     "fact": "event.amount",
+     "op": "gte",
+     "value": 1000
+    }
+   ]
+  },
+  "decision": "DECLINE",
+  "reason": "MULE_ACTIVITY",
+  "freeze": false,
+  "stop": true
+ },
+ {
+  "id": "G-30",
+  "text": "Decline it as mule activity when it is not the case that both the amount is 1000 Taka or more and it was sent by NPSB. Don't check any further rules.",
+  "when": {
+   "not": {
+    "all": [
+     {
+      "fact": "event.amount",
+      "op": "gte",
+      "value": 1000
+     },
+     {
+      "fact": "event.rail",
+      "op": "eq",
+      "value": "NPSB"
+     }
+    ]
+   }
+  },
+  "decision": "DECLINE",
+  "reason": "MULE_ACTIVITY",
+  "freeze": false,
+  "stop": true
+ },
+ {
+  "id": "G-31",
+  "text": "Hold it for the analysts as an account takeover when what the customer could still spend from the account just before this event is less than 2000 Taka, and keep checking the rest.",
+  "when": {
+   "fact": "account.balance",
+   "op": "lt",
+   "value": 2000
+  },
+  "decision": "HOLD",
+  "reason": "ACCOUNT_TAKEOVER",
+  "freeze": false,
+  "stop": false
+ },
+ {
+  "id": "G-32",
+  "text": "Hold it for the analysts as card testing when either this card already made 3 or more card payments in the 5 minutes before this one, or the largest amount among this card's card payments in the 120 minutes before this one, including this one, is 20000 Taka or more. Keep checking the rest.",
+  "when": {
+   "any": [
+    {
+     "fact": "f.card_cnt_5m",
+     "op": "gte",
+     "value": 3
+    },
+    {
+     "fact": "f.card_max_120m",
+     "op": "gte",
+     "value": 20000
+    }
+   ]
+  },
+  "decision": "HOLD",
+  "reason": "CARD_TESTING",
+  "freeze": false,
+  "stop": false
  }
 ]

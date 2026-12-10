@@ -47,9 +47,11 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
   (e.g. a window that doesn't exist), the model must write `undefined.<name>`. That reads as
   missing, so the leaf is false. It must not substitute a lookalike keyword.
 - **Compiling fits inside the 8 s limit.** The compile starts the moment
-  `SESSION_START`/`RULES_UPDATE` arrives (even if it is parked out of order). It has a 6.5 s
+  `SESSION_START`/`RULES_UPDATE` arrives (even if it is parked out of order). It has a 5.8 s
   budget, rotates targets across providers, keys and models on 429s, caches compiled rule texts,
-  and shares one in-flight compile between nights that send the same rules at the same time.
+  shares one in-flight compile between nights that send the same rules at the same time, and
+  batches the rules of nights that start together into shared LLM calls (the free quota is
+  ~7 calls/min, each paying a ~3500-token prompt).
 - **Rate limits don't cost correctness for long.** If every target is rate-limited, the rule
   is temporarily `{"any": []}` (never matches) and the night continues. A background task keeps
   retrying for 90 s and patches the real rule into the live ruleset in place.
@@ -59,8 +61,8 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
 - **Ambiguities we resolved:**
   | # | Question | Our choice |
   |---|---|---|
-  | A1 | Several rules match with different decisions | Most severe wins (DECLINE > HOLD > APPROVE). `reason_codes` keeps only reasons from matched rules whose decision is the winning decision (in evaluation order, de-duplicated, `NONE` dropped when others exist); `matched_rules` keeps all matched rule IDs in evaluation order |
-  | A2 | Duplicate with a different `received_at` | Same payload (fingerprint ignores `received_at`), so it's a duplicate, not a mismatch |
+  | A1 | Several rules match with different decisions | **Confirmed by the organizers:** strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` only from matched rules whose decision is the winning one, in evaluation order, de-duplicated |
+  | A2 | Duplicate with a different `received_at` | **Confirmed by the organizers:** still a duplicate (fingerprint ignores `received_at`), not a mismatch |
   | A3 | Gap timeout start | Arrival of the oldest parked event |
   | A4 | `facts` for rules skipped by an earlier `stop` | Still listed: every fact any enabled rule reads; missing → `null` |
   | A5 | Money-in answer | APPROVE, `["NONE"]`, no matched rules, `balance_after`, no facts |
@@ -71,7 +73,7 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
 | `pytest tests/test_facts.py tests/test_edge_scenarios.py tests/test_compiler.py tests/test_evaluator.py` | Unit tests: every one of the 93 keywords (window edges `[t−W, t]`, include/exclude current event, key isolation, Dhaka midnight, `""` vs `null`), every operator and combining rule, compiler checks, and ASGI edge scenarios. No LLM quota used | 88/88 (+38 subtests) |
 | `tests/test_scenarios.py` | 43 end-to-end checks in-process (fake compiler): verdict FRAUD/LEGIT, hold capacity per Dhaka hour, freeze, insufficient funds, INTERNAL, severity/stop/priority, facts shape, 422 + duplicate, features, 12 shuffled parallel nights vs in-order reference | 43/43 |
 | `tests/harness/replay.py URL tests/nights/night0.json` | Night 0 sent exactly like the grader (concurrent waves, out of order) | 7/7 local and live |
-| `tests/harness/golden.py` | Real LLM compiler vs 24 hand-written golden condition trees (empty lists, string-vs-number, negative and huge numbers, `not` over groups, undefined windows, Bangla) | 24/24 |
+| `tests/harness/golden.py` | Real LLM compiler vs 32 hand-written golden condition trees (empty lists, string-vs-number, negative and huge numbers, `not` over one condition vs a group, opposing boundary pairs, include/exclude twins, undefined windows, Bangla) | 32/32 |
 | `tests/harness/load_nights.py URL -n 20` | 20 parallel nights with different random rule texts (real LLM) | 0 requests over 8 s; rate-limited rules repaired in background |
 | edge script | duplicates, mismatch, gap timeout (1.5 s), STALE, every validation code, 20 concurrent transfers on one account | 23/23 live |
 
