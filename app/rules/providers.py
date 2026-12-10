@@ -128,7 +128,15 @@ def parse_reset(v: str | None, default: float = 20.0) -> float:
     return int(mins or 0) * 60 + float(secs or 0) + float(ms or 0) / 1000
 
 
-def record(t: Target, status: int, headers) -> None:
+def _body_delay(body: str) -> float:
+    """Gemini puts the wait in the JSON body ("retryDelay": "67363s") and names the quota;
+    a per-DAY quota means the target is gone for hours, not seconds (measured 19:2x: 3.5-flash
+    free tier = 20 requests/day/model/project)."""
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body or "")
+    return float(m.group(1)) if m else 0.0
+
+
+def record(t: Target, status: int, headers, body: str = "") -> None:
     rem = headers.get("x-ratelimit-remaining-tokens")
     if rem is not None:
         try:
@@ -137,6 +145,9 @@ def record(t: Target, status: int, headers) -> None:
             pass
     if status == 429:
         wait = parse_reset(headers.get("retry-after") or headers.get("x-ratelimit-reset-tokens"))
-        t.cooldown_until = time.monotonic() + min(wait, 60.0)
+        wait = max(wait, _body_delay(body))
+        daily = "PerDay" in (body or "") or "per day" in (body or "").lower()
+        # minute limits: short bench; daily limits: re-probe every 30 min (cheap fast 429)
+        t.cooldown_until = time.monotonic() + (min(wait or 1800, 1800.0) if daily else min(wait, 60.0))
     elif status in (401, 403):        # bad key: park it for a long time
         t.cooldown_until = time.monotonic() + 3600

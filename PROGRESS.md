@@ -49,6 +49,8 @@
 - Groq free tier = **8000 tokens/min per model per ORGANIZATION** (extra keys only help if from other accounts). Prompt ≈ 3000 tokens.
 - Golden set (12 rules, one call): `groq qwen/qwen3.8-27b` 11/12 in 3.8 s · `gemini-3.5-flash` reasoning_effort=none **12/12 in 5.8 s** · same with default thinking 12/12 but 19 s (too slow) · `gemini-3.5-flash-lite` effort=low 10/12 in 3.0 s · `gemini-2.5-flash` → 404 on this endpoint · gemini-3.8-flash / flash-latest → 503 (overloaded at test time).
 - Pool tier 0 (rotated): groq#1/#2 qwen, gemini#1/#2 gemini-3.5-flash.
+- **Gemini free tier = 20 requests/DAY per model per project** (429 quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier, retryDelay ~18 h). Our testing burned 3.5-flash on both keys; enforcement looked loose (200 again minutes later). providers.record now benches a daily-quota target 30 min (re-probe), minute limits ≤60 s. → DO NOT waste Gemini quota on tests; Groq is the workhorse.
+- Groq limits (headers): 1000 req/day/model, 8000 tokens/min/model; daily token cap not in headers (docs: ~200–500K/day). No prompt caching observed (no cached_tokens in usage) → prompt shrink is the only TPM lever.
 - Both Groq keys hit 429 at the same moment → probably same org (no extra quota).
 - In-flight dedupe: 8 identical concurrent rulesets → 1 LLM call (1.5 s).
 - Load (local, 20 parallel nights, all-distinct rulesets): 2–4 of 40 compiles fail at request time (all targets 429) → those nights answer APPROVE for the first transfers. **Background repair** (compiler `_repair`, `REPAIR_FOR_S`=90) retries and patches the live ruleset in place: all 4 repaired within ~8 s. 10 parallel nights: 60/60.
@@ -72,6 +74,7 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:45 Groq compiler; rate-limit discovered; model pool.
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
+- 19:25 daily-quota-aware cooldowns; golden 11/12 still.
 - 19:15 in-flight compile dedupe; load_nights harness; background repair of rate-limited compiles. Commits 04ec7b1, 988ffda + this one NOT yet pushed (user must push; Claude's push is blocked).
 
 ## NEXT (in order)

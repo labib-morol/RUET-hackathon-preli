@@ -174,7 +174,7 @@ async def _llm(t: providers.Target, rules: list[dict], feedback: str | None, tim
             body["reasoning_effort"] = eff
     r = await _client.post(t.url, json=body, timeout=timeout,
                            headers={"Authorization": f"Bearer {t.key}"})
-    providers.record(t, r.status_code, r.headers)
+    providers.record(t, r.status_code, r.headers, r.text if r.status_code == 429 else "")
     r.raise_for_status()
     content = r.json()["choices"][0]["message"]["content"]
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
