@@ -62,7 +62,8 @@ f.devices_60m: number of different devices among the customer's earlier logins, 
 Device-keyed: f.dev_fail_30m (failed logins from the same device, 30 min, excl); f.dev_big_60m (transfers or MFS cash-outs of 10000 or more from the same device, 60 min, excl); f.dev_people_60m (number of different customers among logins or transfers from the same device, 60 min, excl)
 f.cust_amt_60m: sum of amounts over earlier transfers or logins of the same customer, 60 min [excl]
 Payee-keyed (number of different sending accounts among transfers to the same payee account): f.senders_15m (15 min, INCL), f.cp_senders_30m (30 min, INCL), f.senders_to_cp_60m (60 min, INCL), f.payers_60m (60 min, EXCL)
-Latest-event facts: f.last_memo (memo of the latest earlier transfer of the same account); f.last_out_memo (memo of the latest earlier transfer or MFS cash-out of the same account); f.last_reset_method (method of the latest earlier password reset of the customer); f.new_device (new device of the latest earlier device change of the customer)
+Latest-event facts: f.last_memo (memo of the latest earlier TRANSFER of the same account — "latest earlier transfer" says transfer only); f.last_out_memo (memo of the latest earlier transfer OR MFS cash-out of the same account — only when the text names both);
+  "the memo" / "the memo of this transfer" with no "latest earlier ..." = the CURRENT event's memo = event.memo; f.last_reset_method (method of the latest earlier password reset of the customer); f.new_device (new device of the latest earlier device change of the customer)
 Minutes since (latest earlier event of the same customer): f.mins_since_sim_swap (SIM swap), f.mins_since_device_change, f.mins_since_reset (password reset)
 
 Windows not listed above do not exist (e.g. failed logins in 50 minutes, outgoing count in 60 minutes is ONLY f.out_cnt_60m, outgoing count in 45 minutes does not exist) -> use "undefined.<name>".

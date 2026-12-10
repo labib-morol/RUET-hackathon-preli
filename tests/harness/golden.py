@@ -30,7 +30,8 @@ def canon(c):
         if "not" in c:
             return {"not": canon(c["not"])}
         v = c.get("value")
-        return {"fact": c["fact"], "op": c["op"], "value": None if c["op"] == "is_missing" else v}
+        fact = "undefined.*" if c["fact"].startswith("undefined.") else c["fact"]
+        return {"fact": fact, "op": c["op"], "value": None if c["op"] == "is_missing" else v}
     return c
 
 

@@ -111,6 +111,8 @@ def pick(need_tokens: int, exclude: set[str]) -> Target | None:
                               t.tier, t.last_used))
     t = ready[0]
     t.last_used = now
+    if t.remaining_tokens is not None:     # reserve now so parallel chunks spread out;
+        t.remaining_tokens -= need_tokens  # the response headers overwrite it
     return t
 
 

@@ -153,6 +153,17 @@ def check_rule(text: str, when: dict) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- LLM
+def max_tokens(t: providers.Target, n: int) -> int:
+    """ALWAYS send max_tokens. Groq qwen has a hidden 1000 OUTPUT-tokens-per-minute limit and,
+    without max_tokens, assumes 2048 and rejects the request outright (measured 20:1x).
+    qwen writes ~118 tokens per rule; gpt-oss also spends ~100/rule on reasoning."""
+    if "qwen" in t.model:
+        return min(1000, 150 * n + 150)
+    if "gpt-oss" in t.model:
+        return min(4000, 350 * n + 600)
+    return min(8000, 250 * n + 1000)
+
+
 async def _llm(t: providers.Target, rules: list[dict], feedback: str | None, timeout: float) -> dict:
     global _client
     if _client is None:
@@ -163,7 +174,8 @@ async def _llm(t: providers.Target, rules: list[dict], feedback: str | None, tim
     if feedback:
         msgs.append({"role": "user", "content": feedback})
     body = {"model": t.model, "messages": msgs, "temperature": 0,
-            "response_format": {"type": "json_object"}}
+            "response_format": {"type": "json_object"},
+            "max_tokens": max_tokens(t, len(rules))}
     if "gpt-oss" in t.model:
         body["reasoning_effort"] = os.getenv("REASONING_EFFORT", "low")
     elif t.provider == "gemini":
@@ -200,13 +212,34 @@ def _finish(text: str, item: dict | None) -> tuple[dict, list[str]]:
     return {"when": when, "decision": dec, "reason": rea, "freeze": freeze, "stop": stop}, probs
 
 
+CHUNK = int(os.getenv("COMPILE_CHUNK", "6"))   # qwen: 6 rules ~ 710 output tokens < 1000 OTPM
+
+
 async def _compile_texts(rules: list[dict], deadline: float) -> dict[str, dict]:
+    """Big rulesets are split into chunks compiled IN PARALLEL on different targets: one
+    24-rule call ran out of time (measured 19:5x: 7 rules came back uncompiled), and a short
+    output is also a faster one."""
+    if len(rules) <= CHUNK:
+        return await _compile_chunk(rules, deadline)
+    n = -(-len(rules) // CHUNK)                      # balanced chunks
+    size = -(-len(rules) // n)
+    parts = await asyncio.gather(*(_compile_chunk(rules[i:i + size], deadline)
+                                   for i in range(0, len(rules), size)))
+    out: dict = {}
+    for p in parts:
+        out.update(p)
+    return out
+
+
+async def _compile_chunk(rules: list[dict], deadline: float) -> dict[str, dict]:
     """rules: [{id, text}] uncached. Returns text -> compiled parts (always, best effort)."""
     results: dict[str, tuple[dict, list[str]]] = {}
     pending = list(rules)
     feedback = None
     tried: set[str] = set()
-    for _ in range(4):
+    # a 429 costs ~0.3 s, so keep moving down the pool (tier 0 -> gpt-oss -> lite) until the
+    # deadline; pick() returns None once every target was tried or is cooling down
+    for _ in range(12):
         left = deadline - time.monotonic()
         if not pending or left < 0.8:
             break
