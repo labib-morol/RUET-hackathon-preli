@@ -49,6 +49,9 @@
 - Groq free tier = **8000 tokens/min per model per ORGANIZATION** (extra keys only help if from other accounts). Prompt ≈ 3000 tokens.
 - Golden set (12 rules, one call): `groq qwen/qwen3.8-27b` 11/12 in 3.8 s · `gemini-3.5-flash` reasoning_effort=none **12/12 in 5.8 s** · same with default thinking 12/12 but 19 s (too slow) · `gemini-3.5-flash-lite` effort=low 10/12 in 3.0 s · `gemini-2.5-flash` → 404 on this endpoint · gemini-3.8-flash / flash-latest → 503 (overloaded at test time).
 - Pool tier 0 (rotated): groq#1/#2 qwen, gemini#1/#2 gemini-3.5-flash.
+- Both Groq keys hit 429 at the same moment → probably same org (no extra quota).
+- In-flight dedupe: 8 identical concurrent rulesets → 1 LLM call (1.5 s).
+- Load (local, 20 parallel nights, all-distinct rulesets): 2–4 of 40 compiles fail at request time (all targets 429) → those nights answer APPROVE for the first transfers. **Background repair** (compiler `_repair`, `REPAIR_FOR_S`=90) retries and patches the live ruleset in place: all 4 repaired within ~8 s. 10 parallel nights: 60/60.
 
 ## Tests (run from repo root with `.venv/Scripts/python`)
 | Command | What | Last result |
@@ -58,6 +61,7 @@
 | `tests/harness/golden.py` | real compiler vs `tests/golden_rules.json` | 11/12 (G-03 wording) |
 | `tests/harness/bench_models.py provider:model ...` | accuracy+latency per model | see findings |
 | edge script (validation/dup/stale/gap/rush) | was in temp; recreate if needed | 23/23 live |
+| `tests/harness/load_nights.py URL -n 20` | N parallel nights, distinct random rule texts, uses REAL LLM quota | 116/120 (fails = compile 429, later repaired) |
 
 ## Team
 P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: verify `facts.py` vs PDF independently, more scenario nights · P4 docs: golden rules (40+), README, video, form.
@@ -68,10 +72,12 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 - 18:45 Groq compiler; rate-limit discovered; model pool.
 - 18:5x deployed on Render; live Night 0 7/7, edge 23/23.
 - 19:0x scenario tests 43/43; multi-key Groq+Gemini pool; Gemini benchmark → gemini-3.5-flash.
+- 19:15 in-flight compile dedupe; load_nights harness; background repair of rate-limited compiles. Commits 04ec7b1, 988ffda + this one NOT yet pushed (user must push; Claude's push is blocked).
 
 ## NEXT (in order)
+0. USER: push local commits → Render redeploys → re-run replay night0 + edge live.
 1. Shrink prompt tokens (more compiles/min, faster) — re-run golden + bench after.
-2. Live multi-night load test with distinct rulesets (throughput under rate limits; worst-case compile vs 8 s).
+2. Live multi-night load test (`load_nights.py https://night-watch-2r3v.onrender.com -n 10`).
 3. Reliability: Render restart behaviour; 30-request burst on free CPU; pinger confirmed by user?
 4. README (design, decisions, tests, AI tools used: Claude Code, Groq, Gemini).
 5. Before 9:30: final deploy, turn OFF Render auto-deploy, record video, submit form, repo visibility.

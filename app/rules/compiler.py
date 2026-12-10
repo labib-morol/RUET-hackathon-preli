@@ -43,6 +43,7 @@ REASONS = {"ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM", "CARD
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 
 _cache: dict[str, dict] = {}          # text -> {"when", "decision", "reason", "freeze", "stop"}
+_inflight: dict[str, asyncio.Future] = {}   # text -> result of a compile already running
 _client: httpx.AsyncClient | None = None
 
 
@@ -255,11 +256,30 @@ async def compile_ruleset(ruleset: dict) -> dict:
     enabled = sorted((r for r in ruleset.get("rules", []) if r.get("enabled")),
                      key=lambda r: (r["priority"], r["id"]))
     todo = [r for r in enabled if r["text"] not in _cache]
-    fresh = {}
-    if todo:
+    # Nights started together often carry the same texts: share one LLM call per text.
+    mine = [r for r in todo if r["text"] not in _inflight]
+    waits = {r["text"]: _inflight[r["text"]] for r in todo if r["text"] in _inflight}
+    fresh: dict = {}
+    if mine:
         if not providers.pool():
             log.error("no LLM keys configured: rules cannot be compiled")
-        fresh = await _compile_texts([{"id": r["id"], "text": r["text"]} for r in todo], deadline)
+        loop = asyncio.get_running_loop()
+        for r in mine:
+            _inflight[r["text"]] = loop.create_future()
+        try:
+            fresh = await _compile_texts([{"id": r["id"], "text": r["text"]} for r in mine], deadline)
+        finally:
+            for r in mine:
+                fut = _inflight.pop(r["text"], None)
+                if fut is not None and not fut.done():
+                    fut.set_result(fresh.get(r["text"]))
+    for text, fut in waits.items():
+        try:
+            res = await asyncio.wait_for(asyncio.shield(fut), max(0.1, deadline - time.monotonic()))
+            if res is not None:
+                fresh[text] = res
+        except asyncio.TimeoutError:
+            pass
     out = []
     for r in enabled:
         p = _cache.get(r["text"]) or fresh.get(r["text"]) or _finish(r["text"], None)[0]
@@ -268,4 +288,38 @@ async def compile_ruleset(ruleset: dict) -> dict:
                     "stop": p["stop"]})
     log.info("compiled %s (%d rules, %d new) in %.2fs", ruleset.get("version"), len(out),
              len(todo), time.monotonic() - t0)
-    return {"default": ruleset["default"], "rules": out}
+    compiled = {"default": ruleset["default"], "rules": out}
+    failed = [{"id": r["id"], "text": r["text"]} for r in enabled
+              if r["text"] not in _cache and (fresh.get(r["text"]) or {}).get("when", {"any": []}) == {"any": []}]
+    if failed:
+        task = asyncio.get_running_loop().create_task(_repair(compiled, failed))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+    return compiled
+
+
+_background: set = set()
+REPAIR_FOR_S = float(os.getenv("REPAIR_FOR_S", "90"))
+
+
+async def _repair(compiled: dict, failed: list[dict]) -> None:
+    """A rule that could not be compiled within the request budget (all keys rate-limited)
+    is retried in the background and patched INTO the live ruleset dict in place, so later
+    events of the night use the real rule instead of a never-matching placeholder."""
+    end = time.monotonic() + REPAIR_FOR_S
+    pending = list(failed)
+    while pending and time.monotonic() < end:
+        await asyncio.sleep(3)
+        await _compile_texts(pending, time.monotonic() + 7)
+        fixed = {r["id"]: _cache[r["text"]] for r in pending if r["text"] in _cache}
+        for entry in compiled["rules"]:
+            p = fixed.get(entry["id"])
+            if p:
+                entry["when"] = p["when"]
+                entry["then"] = {"decision": p["decision"], "reason": p["reason"], "freeze": p["freeze"]}
+                entry["stop"] = p["stop"]
+        if fixed:
+            log.info("repaired rules %s in background", list(fixed))
+        pending = [r for r in pending if r["id"] not in fixed]
+    if pending:
+        log.error("rules %s never compiled", [r["id"] for r in pending])
