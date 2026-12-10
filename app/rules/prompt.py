@@ -20,7 +20,7 @@ HOW THE DESK SPEAKS (always true)
 - For explicit negation, first compile the words inside it as a positive condition, then wrap that condition in {"not": ...}. Never absorb the outer not into a comparison, flip a boolean, or apply De Morgan's laws. An ordinary comparison against a missing fact is false, so negating that comparison is true.
 - "is missing or null" = is_missing (value null).
 - "is one of" = in, "is none of" = not_in (also for one element: ["BD"]). "contains any of these, ignoring case: ..." = contains_any. Keep exactly the stated list elements in their spoken order.
-- An empty list: "one of an empty list of values, which is never true" -> {"op":"in","value":[]}; "all of an empty list of conditions are met, which is always true" -> {"all":[]}; "any one of an empty list..." -> {"any":[]}.
+- An empty list: "one of an empty list of values, which is never true" -> {"op":"in","value":[]}; "none of an empty list of values" -> {"op":"not_in","value":[]}; "contains any of an empty list" -> {"op":"contains_any","value":[]}; "all of an empty list of conditions are met, which is always true" -> {"all":[]}; "any one of an empty list..." -> {"any":[]}.
 - Grouping: "both A and B" / "all of these" / "three things: ..." / "come together" = all. "either A or B" / "any one of these" = any. Follow the spoken grouping EXACTLY; "on top of both of those" adds to the outer all.
 - Numbers are written in digits exactly as in the rule; copy them exactly (may be negative, may be huge). Window minutes are part of the FEATURE NAME, not a value.
 - Quoted text ("Cash", "GROCERY", Bangla) is a string value: copy exactly, keep case, spacing and script.

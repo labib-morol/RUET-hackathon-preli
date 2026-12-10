@@ -258,17 +258,25 @@ async def s_severity_stop_priority(c):
         rule("R-d", always, "DECLINE", "ACCOUNT_TAKEOVER", priority=30, enabled=False)))
     await n.start()
     s, b = await n.transfer(1, 100)
-    check("severity: DECLINE wins, ids by (priority,id), NONE dropped, disabled skipped",
+    check("severity: DECLINE wins, ids by (priority,id), reasons only from winning decision, disabled skipped",
           (b["decision"], b["matched_rules"], b["reason_codes"]),
-          ("DECLINE", ["R-a", "R-b", "R-c"], ["MULE_ACTIVITY", "CARD_TESTING"]))
-    await n.update(2, ruleset(rule("R-s", always, "HOLD", "MULE_ACTIVITY", priority=1, stop=True),
+          ("DECLINE", ["R-a", "R-b", "R-c"], ["CARD_TESTING"]))
+    await n.update(2, ruleset(
+        rule("R-h", always, "HOLD", "MULE_ACTIVITY", priority=5),
+        rule("R-d1", always, "DECLINE", "CARD_TESTING", priority=10),
+        rule("R-d2", always, "DECLINE", "ACCOUNT_TAKEOVER", priority=20)))
+    s, b = await n.transfer(2, 100)
+    check("severity: multiple DECLINE rules keep reasons in eval order, excluding HOLD reason",
+          (b["decision"], b["matched_rules"], b["reason_codes"]),
+          ("DECLINE", ["R-h", "R-d1", "R-d2"], ["CARD_TESTING", "ACCOUNT_TAKEOVER"]))
+    await n.update(3, ruleset(rule("R-s", always, "HOLD", "MULE_ACTIVITY", priority=1, stop=True),
                               rule("R-c", always, "DECLINE", "CARD_TESTING", priority=20)))
-    s, b = await n.transfer(3, 100)
+    s, b = await n.transfer(4, 100)
     check("stop: matching stop rule ends evaluation", (b["decision"], b["matched_rules"]),
           ("HOLD", ["R-s"]))
-    await n.update(4, ruleset(rule("R-n", {"any": []}, "DECLINE", "CARD_TESTING", stop=True),
+    await n.update(5, ruleset(rule("R-n", {"any": []}, "DECLINE", "CARD_TESTING", stop=True),
                               default=("HOLD", "DORMANT_REACTIVATION")))
-    s, b = await n.transfer(5, 100)
+    s, b = await n.transfer(6, 100)
     check("default when nothing matches", (b["decision"], b["reason_codes"], b["matched_rules"]),
           ("HOLD", ["DORMANT_REACTIVATION"], []))
 

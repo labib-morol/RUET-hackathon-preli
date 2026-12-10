@@ -71,3 +71,50 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(result["decision"], "HOLD")
         self.assertEqual(result["matched_rules"], ["R-1"])
         self.assertEqual(facts_read(compiled), ["account.balance", "f.out_count_10m"])
+
+    def test_reason_codes_include_only_winning_decision_reasons(self):
+        always = {"all": []}
+        compiled = {
+            "default": {"decision": "APPROVE", "reason": "NONE"},
+            "rules": [
+                {"id": "R-1", "when": always, "then": {"decision": "APPROVE", "reason": "NONE", "freeze": False}, "stop": False},
+                {"id": "R-2", "when": always, "then": {"decision": "HOLD", "reason": "MULE_ACTIVITY", "freeze": False}, "stop": False},
+                {"id": "R-3", "when": always, "then": {"decision": "DECLINE", "reason": "CARD_TESTING", "freeze": False}, "stop": False},
+            ],
+        }
+        res = evaluate(compiled, lambda _: MISSING)
+        self.assertEqual(res["decision"], "DECLINE")
+        self.assertEqual(res["matched_rules"], ["R-1", "R-2", "R-3"])
+        self.assertEqual(res["reason_codes"], ["CARD_TESTING"])
+
+    def test_multiple_winning_rules_dedup_and_drop_none_in_eval_order(self):
+        always = {"all": []}
+        compiled = {
+            "default": {"decision": "APPROVE", "reason": "NONE"},
+            "rules": [
+                {"id": "R-0", "when": always, "then": {"decision": "HOLD", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": False}, "stop": False},
+                {"id": "R-1", "when": always, "then": {"decision": "DECLINE", "reason": "NONE", "freeze": False}, "stop": False},
+                {"id": "R-2", "when": always, "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": False}, "stop": False},
+                {"id": "R-3", "when": always, "then": {"decision": "DECLINE", "reason": "ACCOUNT_TAKEOVER", "freeze": True}, "stop": False},
+                {"id": "R-4", "when": always, "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": False}, "stop": False},
+            ],
+        }
+        res = evaluate(compiled, lambda _: MISSING)
+        self.assertEqual(res["decision"], "DECLINE")
+        self.assertEqual(res["matched_rules"], ["R-0", "R-1", "R-2", "R-3", "R-4"])
+        self.assertEqual(res["reason_codes"], ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"])
+        self.assertTrue(res["freeze"])
+
+    def test_winning_decision_with_only_none_keeps_none_ignoring_loser_reason(self):
+        always = {"all": []}
+        compiled = {
+            "default": {"decision": "APPROVE", "reason": "NONE"},
+            "rules": [
+                {"id": "R-1", "when": always, "then": {"decision": "APPROVE", "reason": "MULE_ACTIVITY", "freeze": False}, "stop": False},
+                {"id": "R-2", "when": always, "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False},
+            ],
+        }
+        res = evaluate(compiled, lambda _: MISSING)
+        self.assertEqual(res["decision"], "HOLD")
+        self.assertEqual(res["matched_rules"], ["R-1", "R-2"])
+        self.assertEqual(res["reason_codes"], ["NONE"])

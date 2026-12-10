@@ -28,15 +28,21 @@ def evaluate(compiled: dict, get_fact: Callable[[str], Any]) -> dict:
         return {"decision": d["decision"], "reason_codes": [d["reason"]],
                 "matched_rules": [], "freeze": False}
 
-    # Decision A1: the most severe matched outcome wins.
+    # Decision A1 + Organizer Clarification #1 & #2:
+    # Strictest decision wins (DECLINE > HOLD > APPROVE); reason_codes contains
+    # reasons only from matched rules whose decision is the winning decision.
     decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY[d])
     reasons: list[str] = []
     for r in matched:
+        if r["then"]["decision"] != decision:
+            continue
         code = r["then"]["reason"]
         if code not in reasons:
             reasons.append(code)
     if len(reasons) > 1 and "NONE" in reasons:
         reasons.remove("NONE")
+    if not reasons:
+        reasons = ["NONE"]
     freeze = decision == "DECLINE" and any(
         r["then"]["decision"] == "DECLINE" and r["then"].get("freeze") for r in matched)
     return {"decision": decision, "reason_codes": reasons,

@@ -38,6 +38,7 @@ class Target:
     tier: int
     cooldown_until: float = 0.0
     remaining_tokens: int | None = None
+    remaining_reset_at: float = 0.0
     last_used: float = 0.0
 
     @property
@@ -82,6 +83,22 @@ def _keys(prefix: str, env: dict[str, str]) -> list[str]:
 _POOL: list[Target] | None = None
 
 
+def _tier(provider: str, model: str, idx: int) -> int:
+    """Global tier order across providers: qwen (fast + accurate) -> gemini-flash (burst
+    shield, 20/day) -> gpt-oss-120b -> gemini-flash-lite -> gpt-oss-20b."""
+    if "qwen" in model:
+        return 0
+    if provider == "gemini" and "lite" not in model:
+        return 1
+    if "gpt-oss-120b" in model:
+        return 2
+    if provider == "gemini" and "lite" in model:
+        return 3
+    if "gpt-oss-20b" in model:
+        return 4
+    return idx + 2
+
+
 def pool() -> list[Target]:
     global _POOL
     if _POOL is None:
@@ -92,7 +109,7 @@ def pool() -> list[Target]:
                       if m.strip()]
             for ki, key in enumerate(_keys(prefix, env), 1):
                 for tier, model in enumerate(models):
-                    targets.append(Target(provider, ki, key, model, tier))
+                    targets.append(Target(provider, ki, key, model, _tier(provider, model, tier)))
         _POOL = targets
     return _POOL
 
@@ -103,6 +120,10 @@ def summary() -> str:
 
 def pick(need_tokens: int, exclude: set[str]) -> Target | None:
     now = time.monotonic()
+    for t in pool():
+        if t.remaining_tokens is not None and t.remaining_reset_at and now >= t.remaining_reset_at:
+            t.remaining_tokens = None
+            t.remaining_reset_at = 0.0
     ready = [t for t in pool() if t.cooldown_until <= now and t.name not in exclude]
     if not ready:
         return None
@@ -113,6 +134,8 @@ def pick(need_tokens: int, exclude: set[str]) -> Target | None:
     t.last_used = now
     if t.remaining_tokens is not None:     # reserve now so parallel chunks spread out;
         t.remaining_tokens -= need_tokens  # the response headers overwrite it
+        if t.remaining_reset_at <= now:
+            t.remaining_reset_at = now + 60.0
     return t
 
 
@@ -143,6 +166,8 @@ def record(t: Target, status: int, headers, body: str = "") -> None:
     if rem is not None:
         try:
             t.remaining_tokens = int(rem)
+            t.remaining_reset_at = time.monotonic() + parse_reset(
+                headers.get("x-ratelimit-reset-tokens"), 60.0)
         except ValueError:
             pass
     if status == 429:
@@ -153,3 +178,5 @@ def record(t: Target, status: int, headers, body: str = "") -> None:
         t.cooldown_until = time.monotonic() + (min(wait or 1800, 1800.0) if daily else min(wait, 60.0))
     elif status in (401, 403):        # bad key: park it for a long time
         t.cooldown_until = time.monotonic() + 3600
+    elif status >= 500:
+        t.cooldown_until = time.monotonic() + 15.0

@@ -88,3 +88,49 @@ class CompilerRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[rule["text"]]["when"], rule["when"])
         self.assertEqual(llm.await_count, 2)
         self.assertIn('keep one outer "not" node', llm.await_args.args[2])
+
+
+class ProviderPoolTests(unittest.TestCase):
+    def test_pool_global_tier_order(self):
+        env = {
+            "GROQ_API_KEY": "g1",
+            "GEMINI_API_KEY": "m1",
+            "GROQ_MODELS": "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b",
+            "GEMINI_MODELS": "gemini-3.5-flash,gemini-3.5-flash-lite",
+        }
+        with patch.object(providers, "_POOL", None), patch.object(providers, "_dotenv", return_value={}), \
+                patch.dict("os.environ", env, clear=True):
+            tiers = {t.model: t.tier for t in providers.pool()}
+        self.assertLess(tiers["qwen/qwen3.8-27b"], tiers["gemini-3.5-flash"])
+        self.assertLess(tiers["gemini-3.5-flash"], tiers["openai/gpt-oss-120b"])
+        self.assertLess(tiers["openai/gpt-oss-120b"], tiers["gemini-3.5-flash-lite"])
+        self.assertLess(tiers["gemini-3.5-flash-lite"], tiers["openai/gpt-oss-20b"])
+
+    def test_pick_resets_stale_remaining_tokens_after_reset_window(self):
+        qwen = providers.Target("groq", 1, "k1", "qwen/qwen3.8-27b", 0,
+                                remaining_tokens=100, remaining_reset_at=time.monotonic() - 1.0)
+        fallback = providers.Target("groq", 1, "k1", "openai/gpt-oss-120b", 2, remaining_tokens=7000)
+        with patch.object(providers, "_POOL", [fallback, qwen]):
+            chosen = providers.pick(4000, set())
+        self.assertIs(chosen, qwen)
+        self.assertIsNone(qwen.remaining_tokens)
+
+    def test_record_503_sets_cooldown(self):
+        t = providers.Target("gemini", 1, "k1", "gemini-3.5-flash", 1)
+        t0 = time.monotonic()
+        providers.record(t, 503, {})
+        self.assertGreaterEqual(t.cooldown_until - t0, 14.0)
+
+
+class CompilerHardeningTests(unittest.TestCase):
+    def test_outcome_handles_freeze_this_account_and_bare_reason(self):
+        oc = compiler.outcome_from_text("Decline it, card testing, freeze this account, keep checking the rest.")
+        self.assertEqual(oc["decision"], "DECLINE")
+        self.assertEqual(oc["reason"], "CARD_TESTING")
+        self.assertTrue(oc["freeze"])
+        self.assertFalse(oc["stop"])
+
+    def test_undefined_window_accepts_alternative_minute_phrasing(self):
+        text = "Hold it for the analysts as an account takeover when the customer failed to log in 3 times over 50 minutes. Keep checking the rest."
+        when = {"fact": "undefined.failed_logins_50m", "op": "gte", "value": 3}
+        self.assertEqual(compiler.check_rule(text, when), [])

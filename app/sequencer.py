@@ -54,6 +54,11 @@ class Sequencer:
         self.last_active = time.monotonic()
         self.end_seen = False
 
+    def cancel_timer(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
     def evictable(self, now: float, ended_ttl: float, idle_ttl: float) -> bool:
         if self.waiting or self.draining:
             return False
@@ -120,7 +125,10 @@ class Sequencer:
                     p.future.set_result((status, body))
         finally:
             self.draining = False
-        self._arm_timer()
+        if not self.waiting:
+            self.cancel_timer()
+        else:
+            self._arm_timer()
 
     def _blocked(self) -> bool:
         return bool(self.waiting) and self.next_seq not in self.waiting and not self.draining

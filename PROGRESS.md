@@ -36,7 +36,7 @@
 | `rules/prompt.py` | system prompt (conventions + keyword table + worked example) | ~3000 tokens; shrink = TODO |
 
 ## Decisions (do not re-argue)
-- A1 several rules match → most severe wins (DECLINE > HOLD > APPROVE); reasons in eval order, de-duplicated, NONE dropped if others.
+- A1 several rules match → most severe wins (DECLINE > HOLD > APPROVE); `reason_codes` keeps only reasons from matched rules with the winning decision (in eval order, de-duplicated, NONE dropped if others); `matched_rules` keeps all matched rule IDs in eval order (Organizer Clarification #1 & #2).
 - A2 duplicate fingerprint excludes `received_at`.
 - A3 gap timeout counted from the oldest parked request.
 - A4 `facts` = every fact read by any ENABLED rule (even after a stop), never `event.*`, unknown names omitted, missing → null.
@@ -81,9 +81,10 @@ P1 lead (user + Claude) · P2 backend: prompt + golden failures · P3 tester: ve
 | Idempotency | 9 | dup during compile awaits same future (event stays in waiting until stored) |
 | Validation | 7 | 45-probe battery; tightened: ts must be +06:00; unlisted fields dropped |
 | Isolation | 6 | per-session state |
-Open judgment calls: A1 (most severe wins; reasons from all matched, dedup, NONE dropped) — unverifiable.
+Open judgment calls: none remaining on A1/A2 (confirmed by Organizer Clarifications #1–#3).
 
 ## Log
+- 20:4x full line-by-line audit vs PS/RL PDFs & Organizer Clarifications: fixed `evaluator.py` `reason_codes` to include only winning-decision reasons (Clarification #2); fixed `providers.py` `remaining_tokens` permanent demotion, global tiers (`qwen` tier 0 before `gemini-3.5-flash` tier 1), and 5xx cooldown; tightened `compiler.py` (`COMPILE_BUDGET_S`=5.8s, per-attempt 3.8s timeout, bare reason & freeze-this-account fallback, `_repair` cache check before sleep/retry, `mine` dedupe) and `sequencer.py` stale timer cleanup.
 - 20:20 unlisted fields dropped after validation (PS 7.2) + regression test (fails without fix); ts must be +06:00; validation probe battery all as expected.
 - 18:10 kit restructured, skeleton pushed (user pushed).
 - 18:25 sequencer/pipeline/facts/evaluator/validation done; Night 0 7/7; edge 23/23.

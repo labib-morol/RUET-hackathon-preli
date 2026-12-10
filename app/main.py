@@ -53,6 +53,7 @@ def _evict_old() -> None:
     nights that ended 30 min ago (or went silent 6 h ago) so memory cannot run out."""
     now = time.monotonic()
     for sid in [k for k, q in SESSIONS.items() if q.evictable(now, ENDED_TTL_S, IDLE_TTL_S)]:
+        SESSIONS[sid].cancel_timer()
         del SESSIONS[sid]
         log.info("evicted night %s", sid)
 

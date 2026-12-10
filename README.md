@@ -59,7 +59,7 @@ POST /decide ─► validation.py ─► Sequencer (per session) ─► pipeline
 - **Ambiguities we resolved:**
   | # | Question | Our choice |
   |---|---|---|
-  | A1 | Several rules match with different decisions | Most severe wins (DECLINE > HOLD > APPROVE). Reasons are kept in evaluation order, de-duplicated, and `NONE` is dropped when there are others |
+  | A1 | Several rules match with different decisions | Most severe wins (DECLINE > HOLD > APPROVE). `reason_codes` keeps only reasons from matched rules whose decision is the winning decision (in evaluation order, de-duplicated, `NONE` dropped when others exist); `matched_rules` keeps all matched rule IDs in evaluation order |
   | A2 | Duplicate with a different `received_at` | Same payload (fingerprint ignores `received_at`), so it's a duplicate, not a mismatch |
   | A3 | Gap timeout start | Arrival of the oldest parked event |
   | A4 | `facts` for rules skipped by an earlier `stop` | Still listed: every fact any enabled rule reads; missing → `null` |

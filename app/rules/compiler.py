@@ -37,7 +37,7 @@ from .prompt import SYSTEM
 
 log = logging.getLogger("compiler")
 
-COMPILE_BUDGET_S = float(os.getenv("COMPILE_BUDGET_S", "6.5"))
+COMPILE_BUDGET_S = float(os.getenv("COMPILE_BUDGET_S", "5.8"))
 DECISIONS = {"APPROVE", "HOLD", "DECLINE"}
 REASONS = {"ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM", "CARD_TESTING",
            "DORMANT_REACTIVATION", "NONE"}
@@ -64,6 +64,16 @@ _REASON_PATTERNS = [
 ]
 
 
+_REASON_FALLBACK = [
+    (r"\baccount takeover\b", "ACCOUNT_TAKEOVER"),
+    (r"\bmule activity\b", "MULE_ACTIVITY"),
+    (r"\bsocial engineering scam\b", "SOCIAL_ENGINEERING_SCAM"),
+    (r"\bcard testing\b", "CARD_TESTING"),
+    (r"\bdormant reactivation\b", "DORMANT_REACTIVATION"),
+    (r"\bno fraud reason\b", "NONE"),
+]
+
+
 def outcome_from_text(text: str) -> dict:
     """RL §1.7: outcome words are fixed. Returns the parts we are sure of."""
     t = _QUOTED.sub(" ", text).lower().replace("’", "'")
@@ -73,9 +83,11 @@ def outcome_from_text(text: str) -> dict:
     if len(found) == 1:
         out["decision"] = found.pop()
     reasons = {code for pat, code in _REASON_PATTERNS if re.search(pat, t)}
+    if not reasons:
+        reasons = {code for pat, code in _REASON_FALLBACK if re.search(pat, t)}
     if len(reasons) == 1:
         out["reason"] = reasons.pop()
-    out["freeze"] = bool(re.search(r"\bfreeze the account\b", t))
+    out["freeze"] = bool(re.search(r"\bfreez\w*\s+(?:the|this)\s+account\b", t))
     stop = bool(re.search(r"\b(don't|do not|dont)\s+check\s+any\s+further\s+rules\b", t))
     cont = bool(re.search(r"\bkeep\s+checking\s+the\s+rest\b", t))
     if stop != cont:
@@ -163,6 +175,7 @@ def check_rule(text: str, when: dict) -> list[str]:
     if any(lf["fact"].startswith("undefined.") for lf in leaves):
         # Undefined fact names need not encode the spoken window in a suffix.
         window_nums.update(int(before or recent) for before, recent in _WINDOW_MINUTES.findall(text_wo_quotes))
+        window_nums.update(int(m) for m in re.findall(r"\b(\d+)\s+minutes?\b", text_wo_quotes, re.IGNORECASE))
     for n in val_nums:
         if n not in text_nums:
             probs.append(f"number {n} is not in the rule text")
@@ -269,8 +282,9 @@ async def _compile_chunk(rules: list[dict], deadline: float) -> dict[str, dict]:
             log.error("no LLM target available (all cooling down); %d rules left", len(pending))
             break
         tried.add(t.name)
+        attempt_timeout = min(left, 3.8) if left > 4.2 else left
         try:
-            got = await _llm(t, pending, feedback, timeout=left)
+            got = await _llm(t, pending, feedback, timeout=attempt_timeout)
         except Exception as e:
             log.warning("LLM %s failed: %s", t.name, type(e).__name__ + ": " + str(e)[:160])
             continue
@@ -310,8 +324,9 @@ async def compile_ruleset(ruleset: dict) -> dict:
     enabled = sorted((r for r in ruleset.get("rules", []) if r.get("enabled")),
                      key=lambda r: (r["priority"], r["id"]))
     todo = [r for r in enabled if r["text"] not in _cache]
-    # Nights started together often carry the same texts: share one LLM call per text.
-    mine = [r for r in todo if r["text"] not in _inflight]
+    # Nights started together (or duplicate texts in one ruleset) share one LLM call per text.
+    mine_by_text = {r["text"]: r for r in todo if r["text"] not in _inflight}
+    mine = list(mine_by_text.values())
     waits = {r["text"]: _inflight[r["text"]] for r in todo if r["text"] in _inflight}
     fresh: dict = {}
     if mine:
@@ -362,9 +377,9 @@ async def _repair(compiled: dict, failed: list[dict]) -> None:
     events of the night use the real rule instead of a never-matching placeholder."""
     end = time.monotonic() + REPAIR_FOR_S
     pending = list(failed)
-    while pending and time.monotonic() < end:
-        await asyncio.sleep(3)
-        await _compile_texts(pending, time.monotonic() + 7)
+
+    def _patch_cached() -> None:
+        nonlocal pending
         fixed = {r["id"]: _cache[r["text"]] for r in pending if r["text"] in _cache}
         for entry in compiled["rules"]:
             p = fixed.get(entry["id"])
@@ -375,5 +390,16 @@ async def _repair(compiled: dict, failed: list[dict]) -> None:
         if fixed:
             log.info("repaired rules %s in background", list(fixed))
         pending = [r for r in pending if r["id"] not in fixed]
+
+    while pending and time.monotonic() < end:
+        _patch_cached()
+        if not pending:
+            break
+        await asyncio.sleep(3)
+        _patch_cached()
+        if not pending:
+            break
+        await _compile_texts(pending, time.monotonic() + 7)
+        _patch_cached()
     if pending:
         log.error("rules %s never compiled", [r["id"] for r in pending])
